@@ -150,8 +150,9 @@ export class ContextController {
   /** Bring back a reopened chat's chips. */
   async restore(): Promise<void> {
     const session = this.session();
-    const change = await restoreContext(session.chat.context, this.deps.index);
-    if (this.session() === session) this.apply(change);
+    const initial = session.chat.context;
+    const change = await restoreContext(initial, this.deps.index);
+    if (this.session() === session && session.chat.context === initial) this.apply(change);
   }
 
   plan(): ContextPlan {

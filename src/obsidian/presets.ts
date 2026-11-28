@@ -57,7 +57,7 @@ export function presetStarter(deps: {
       }
       const problem = await searchProblem(preset);
       if (problem && !(await confirm(deps.app, { title: `Run ${preset.name} without web search?`, body: problem, action: 'Run anyway' }))) return false;
-      return deps.chats.session.send(typed, preset);
+      return deps.chats.session === session && session.send(typed, preset);
     },
   };
 }

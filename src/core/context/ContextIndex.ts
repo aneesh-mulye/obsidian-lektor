@@ -98,6 +98,12 @@ export class ContextIndex {
     this.#version += 1;
   }
 
+  /** Obsidian's exclusion settings can change without a vault or link event. */
+  refreshExclusions(): string {
+    if (this.exclusions().rulesKey !== this.#exclusions.rulesKey) this.refresh();
+    return this.#exclusions.rulesKey;
+  }
+
   /** Bumped on every refresh, so callers can memoise. */
   get version(): number {
     return this.#version;
@@ -109,7 +115,7 @@ export class ContextIndex {
   }
 
   isExcluded(path: string): boolean {
-    return this.#exclusions.isExcluded(path);
+    return this.exclusions().isExcluded(path);
   }
 
   note(path: string): NoteMeta | null {

@@ -37,6 +37,7 @@ export interface ChatSnapshot {
 
 export class ChatManager {
   #session: ChatSession;
+  #navigation = 0;
   #unsubscribe: () => void = () => {};
   #snapshot: ChatSnapshot;
   readonly #listeners = new Set<() => void>();
@@ -64,13 +65,17 @@ export class ChatManager {
 
   /** Start an empty chat with the default model. A reply in progress is stopped and kept. */
   newChat(): void {
+    this.#navigation++;
     this.#session.stop();
     this.#switch(this.#blank());
     this.context?.activeChanged();
   }
 
   async open(id: string): Promise<boolean> {
+    const navigation = ++this.#navigation;
+    if (id === this.#session.chat.id) return true;
     const chat = await this.deps.history.load(id);
+    if (navigation !== this.#navigation) return false;
     if (!chat) {
       this.deps.onError('That chat could not be read.');
       return false;
@@ -78,7 +83,7 @@ export class ChatManager {
     this.#session.stop();
     this.#switch(chat);
     await this.context?.restore();
-    return true;
+    return navigation === this.#navigation;
   }
 
   list(): Promise<{ chats: ChatSummary[]; unreadable: number }> {
@@ -102,6 +107,7 @@ export class ChatManager {
   }
 
   dispose(): void {
+    this.#navigation++;
     this.#session.stop();
     this.#unsubscribe();
     this.#listeners.clear();

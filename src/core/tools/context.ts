@@ -69,8 +69,17 @@ export function requestContextTool(deps: RequestContextDeps): Tool<RequestArgs> 
       const scope = ctx.context;
       if (!scope || !ctx.choose) throw new ToolError('request_context is not available here.');
       const { index } = deps;
+      const rulesKey = index.refreshExclusions();
       const mode = attachmentModeOf(scope.state, scope.fallbackMode);
       const plan = planContext(scope.state, index, scope.fallbackMode);
+      // A chip can follow the editor to a different note while the model is answering.
+      // Only files in the live chips AND in this reply may grant access without a card.
+      if (scope.sent) {
+        const notes = new Set(scope.sent.notes.map((n) => n.path));
+        const files = new Set(scope.sent.attachments?.map((a) => a.path));
+        plan.notes = plan.notes.filter((n) => notes.has(n.path));
+        plan.attachments = plan.attachments.filter((a) => files.has(a.path));
+      }
       const found = resolveRequest(args, index, plan, scope.accepts, deps.maxDepth());
       const alreadyLine = found.already.length > 0 ? ` Already in the context: ${quoteList(found.already)}.` : '';
 
@@ -82,7 +91,7 @@ export function requestContextTool(deps: RequestContextDeps): Tool<RequestArgs> 
 
       // Allowed mode: an attachment linked from a note in context is granted without a prompt, unless the user withheld it.
       const withheld = new Set(scope.state.withheld ?? []);
-      const linked = new Set(plan.attachmentLists.flatMap((l) => l.paths));
+      const linked = new Set(plan.notes.flatMap((n) => index.linkedAttachments(n.path).files));
       const auto = (i: RequestItem) => mode === 'allowed' && i.kind === 'attachment' && i.unavailable === undefined && linked.has(i.path) && !withheld.has(i.path);
       const granted = found.items.filter(auto);
       const ask = found.items.filter((i) => !auto(i));
@@ -135,6 +144,7 @@ export function requestContextTool(deps: RequestContextDeps): Tool<RequestArgs> 
         shared.attachments.push(item.path);
         manifest.attachments.push({ path: item.path, hash: r.hash });
       }
+      if (index.refreshExclusions() !== rulesKey) return { content: NOTHING_SHARED, summary: 'exclusions changed' };
       if (items.length === 0) return nothing('could not be read');
 
       const paths = items.map((i) => i.path);

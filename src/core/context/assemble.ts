@@ -85,6 +85,11 @@ export async function convertAttachment(index: ContextIndex, path: string, accep
 
 /** Read exactly the planned notes and attachments, through the filtered index (INVARIANTS.md X2, A1). */
 export async function assembleContext(state: ContextState, index: ContextIndex, options: AssembleOptions = {}): Promise<AssembledContext> {
+  const previousVersion = index.version;
+  const rulesKey = index.refreshExclusions();
+  if (index.version !== previousVersion && state.chips.some((chip) => index.isExcluded(chip.path))) {
+    throw new Error('Lektor may not read one or more context items under the current exclusions. Review the chips before sending again.');
+  }
   const plan = planContext(state, index, options.attachmentMode);
   const accepts = options.accepts ?? { images: false };
   const notes: AssembledNote[] = [];
@@ -98,6 +103,7 @@ export async function assembleContext(state: ContextState, index: ContextIndex, 
     else if (r.part.kind === 'text') texts.push({ path: a.path, text: r.part.text, hash: r.hash });
     else images.push({ path: a.path, mime: r.part.mime, data: r.part.data, tokens: r.part.tokens, hash: r.hash });
   }
+  if (index.refreshExclusions() !== rulesKey) throw new Error('Exclusion settings changed while preparing the context. Send again to use the current settings.');
   return {
     notes,
     backlinkLists: plan.backlinkLists,

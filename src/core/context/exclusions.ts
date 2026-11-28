@@ -28,6 +28,7 @@ export interface ExclusionInputs {
 }
 
 export interface Exclusions {
+  readonly rulesKey: string;
   isExcluded(path: string): boolean;
   /** Set when an entry could not be understood; everything is excluded until it is fixed. */
   readonly problem: string | null;
@@ -91,6 +92,7 @@ export function compileExclusions(inputs: ExclusionInputs): Exclusions {
   const configDir = inputs.configDir.toLowerCase();
 
   return {
+    rulesKey: JSON.stringify([inputs.configDir, inputs.patterns, inputs.obsidianFilters]),
     problem,
     isExcluded(path: string): boolean {
       if (problem !== null) return true;

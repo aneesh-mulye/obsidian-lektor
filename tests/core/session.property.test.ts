@@ -340,6 +340,14 @@ describe('ChatSession (INVARIANTS.md C1–C5)', () => {
     expect(reply.role === 'assistant' && reply.error).toContain("doesn't fit the model's context length of 4.1k");
   });
 
+  it('C6: refuses a preset whose instructions exceed the remaining window', async () => {
+    const { real } = setup(4096);
+    real.session.send('', { id: 'large', name: 'Large', icon: 'book', prompt: 'x'.repeat(10000), tools: [], output: 'chat' });
+    await settle();
+    expect(real.provider.requests).toEqual([]);
+    expect(real.session.chat.messages[1]).toMatchObject({ status: 'error' });
+  });
+
   it('C3: a stopped reply never changes, even if the provider keeps talking', async () => {
     const { real } = setup();
     real.session.send('hi');

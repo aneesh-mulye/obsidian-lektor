@@ -208,10 +208,14 @@ export class ContextBroker {
 
   /** Obsidian's "Excluded files" (Settings → Files and links). Not in the public API, so read defensively. */
   private obsidianFilters(): readonly string[] | 'unreadable' {
-    const getConfig = (this.app.vault as unknown as { getConfig?: (key: string) => unknown }).getConfig;
-    if (typeof getConfig !== 'function') return 'unreadable';
-    const value = getConfig.call(this.app.vault, 'userIgnoreFilters');
-    if (value === undefined || value === null) return [];
-    return Array.isArray(value) && value.every((v) => typeof v === 'string') ? value : 'unreadable';
+    try {
+      const getConfig = (this.app.vault as unknown as { getConfig?: (key: string) => unknown }).getConfig;
+      if (typeof getConfig !== 'function') return 'unreadable';
+      const value = getConfig.call(this.app.vault, 'userIgnoreFilters');
+      if (value === undefined || value === null) return [];
+      return Array.isArray(value) && value.every((v) => typeof v === 'string') ? value : 'unreadable';
+    } catch {
+      return 'unreadable';
+    }
   }
 }

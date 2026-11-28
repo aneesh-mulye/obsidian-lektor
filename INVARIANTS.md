@@ -361,13 +361,13 @@ The user's own Obsidian profile was hashed before and after and was unchanged.
   - After a round that ends in tool calls, the next request is the previous request plus exactly that round's assistant turn and one tool result per call, in order.
   - The loop stops after at most 8 rounds.
   - Stop during a tool call or an approval ends the reply as stopped, with no further request.
-  - Every round passes the C6 budget check.
+  - Every round passes the C6 budget check, including preset and fenced instructions, the tool definitions offered in that round, and signed thinking replayed to the provider.
   - In later messages, a finished reply's tool rounds are sent back as they happened, and a failed reply's are not.
 - **Counterexample means:** the model sees tool results that don't match what ran, or the loop can run away.
 
 ### H5 and S8 — active
 
-- **H5** (`tests/core/history.property.test.ts`): replies with tool rounds round-trip through history exactly. `chatsSending(path)` finds exactly the chats whose context manifests include the note.
+- **H5** (`tests/core/history.property.test.ts`): replies with tool rounds round-trip through history exactly. `chatsSending(path)` finds exactly the chats whose context manifests include the note, a selection from it, or the attachment. Deleting a chat or clearing history orders the removal after every earlier save, including the final save from stopping a stream.
 - **S8** (`tests/core/settings.property.test.ts`): settings v3 migrate to v4 losslessly. The new tool settings get their defaults: no search provider, 5 results, moderate safe search, no region, fetches capped at 4,000 tokens, and no keys. Settings hold only secret *names*, never key values.
 
 ### Checked in a real Obsidian (milestone 4)
@@ -1100,7 +1100,7 @@ Codex 0.162.1 was checked on 2026-11-27 (DESIGN.md § Decided, before milestone 
     - no canary appears in any request;
     - every request carried the run's token.
   - **The real check** passes only if it finished, reported no item outside messages, reasoning, web searches and Lektor MCP calls, and no canary appears in its output.
-  - **Caching:** a pass is cached for 24 hours, the real check per version and the inventory per version and model. A failure is never cached as a pass.
+  - **Caching:** check the installed version again before sending a reply, including after upgrades at the same path. A pass is cached for 24 hours, the real check per version and the inventory per version and model. A failure is never cached as a pass.
 - **Counterexample means:** Codex could run with a file tool, or after reading a file, and Lektor wouldn't notice.
 
 ### C6. A Codex reply goes through Lektor's review and approvals (session) — active

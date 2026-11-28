@@ -114,6 +114,8 @@ export interface ToolExtras {
   choose?: (request: ApprovalRequest & { items: readonly ApprovalItem[] }) => Promise<readonly string[]>;
   /** The chat's chips as they are now (they grow as the user shares more during the reply). */
   context?: () => ContextState;
+  /** Files actually sent in this reply, including approved tool results. */
+  sent?: ContextManifest;
 }
 
 export interface ToolsDeps {

@@ -59,7 +59,8 @@ export function messagesTokens(messages: readonly ChatMessage[], estimate: (s: s
   return messages.reduce((t, m) => {
     const calls = m.role === 'assistant' && m.toolCalls ? estimate(JSON.stringify(m.toolCalls)) : 0;
     const images = m.role === 'user' && m.images ? m.images.reduce((n, i) => n + i.tokens, 0) : 0;
-    return t + estimate(m.content) + calls + images + overhead;
+    const replay = m.role === 'assistant' && Array.isArray(m.replay) ? estimate(JSON.stringify(m.replay)) : 0;
+    return t + estimate(m.content) + calls + images + replay + overhead;
   }, 0);
 }
 

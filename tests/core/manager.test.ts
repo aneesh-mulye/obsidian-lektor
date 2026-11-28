@@ -108,6 +108,15 @@ describe('ChatManager', () => {
     expect(await manager.list()).toEqual({ chats: [], unreadable: 0 });
   });
 
+  it.each(['delete', 'clearAll'] as const)('keeps a streaming chat deleted after %s', async (action) => {
+    const { manager } = setup(true);
+    manager.session.send('private');
+    if (action === 'delete') await manager.delete(manager.session.chat.id);
+    else await manager.clearAll();
+    await settle();
+    expect((await manager.list()).chats).toEqual([]);
+  });
+
   it('reports a chat that cannot be opened', async () => {
     const { manager, errors } = setup();
     expect(await manager.open('missing')).toBe(false);

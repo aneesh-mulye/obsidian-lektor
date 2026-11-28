@@ -27,6 +27,15 @@ describe('prepareContext, recordSent, restoreContext', () => {
     expect(JSON.stringify(p.manifest)).not.toContain('alpha');
   });
 
+  it('drops selected text when the exclusion changes before the metadata refresh', async () => {
+    const { index, spec } = vault([['a.md', 'private']]);
+    const state: ContextState = { followActive: false, chips: [
+      { kind: 'selection', id: '1', path: 'a.md', from: 0, to: 7, text: 'private', hash: await sha256('private') },
+    ] };
+    spec.patterns = ['a.md'];
+    await expect(prepareContext(state, index)).rejects.toThrow(/may not read/);
+  });
+
   it('an empty context sends nothing', async () => {
     const { index } = vault([['a.md', 'alpha']]);
     expect(await prepareContext({ followActive: true, chips: [] }, index)).toEqual({

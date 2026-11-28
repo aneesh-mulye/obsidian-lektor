@@ -41,6 +41,7 @@ export interface ApprovalItem {
 /** A request_context call's view of the chat's context. */
 export interface ContextScope {
   state: ContextState;
+  sent?: ContextManifest;
   /** The setting, for chats that never chose an attachment mode. */
   fallbackMode: AttachmentMode;
   accepts: ModelAccepts;

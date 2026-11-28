@@ -11,6 +11,7 @@ import { REQUEST_CAP } from '../../src/core/context/request';
 import { type ContextState, EMPTY_CONTEXT, addAttachment, addNote, addShared, setAttachmentMode, withhold } from '../../src/core/context/state';
 import type { AttachmentMode } from '../../src/core/settings';
 import { ToolBudget } from '../../src/core/tools/budget';
+import type { ContextManifest } from '../../src/core/context/prepare';
 import { NOTHING_SHARED, requestContextTool } from '../../src/core/tools/context';
 import { ToolRegistry } from '../../src/core/tools/registry';
 import type { ApprovalItem, StepResult, ToolContext } from '../../src/core/tools/types';
@@ -79,7 +80,7 @@ interface Call {
   ticked: string[];
 }
 
-async function call(r: Real, args: unknown, a: Answer): Promise<Call> {
+async function call(r: Real, args: unknown, a: Answer, sent?: ContextManifest): Promise<Call> {
   r.raw.reads.length = 0;
   const controller = new AbortController();
   let offered: ApprovalItem[] | null = null;
@@ -91,7 +92,7 @@ async function call(r: Real, args: unknown, a: Answer): Promise<Call> {
     approve: () => Promise.resolve(false),
     editable: new Set(),
     model: null,
-    context: { state: r.state, fallbackMode: r.fallback, accepts: { images: r.vision } },
+    context: { state: r.state, ...(sent ? { sent } : {}), fallbackMode: r.fallback, accepts: { images: r.vision } },
     choose: (req) => {
       expect(offered, 'one card per call').toBeNull();
       offered = [...req.items];
@@ -363,6 +364,10 @@ describe('request_context (INVARIANTS.md A3)', () => {
     expect(c.result.transient?.content).not.toContain('BSENT');
     expect(c.result.transient?.content).not.toContain('CSENT');
     expect(c.result.shared?.attachments).toEqual(['a.txt']);
+    // This chip followed the editor after Send. None of its links grant access in this reply.
+    const later = await call(r, { attachments: ['a.txt'] }, { kind: 'deny' }, { notes: [], selections: [], backlinkLists: 0, excluded: 0 });
+    expect(later.offered?.map((i) => i.id)).toEqual(['a.txt']);
+    expect(later.readsAll).toEqual([]);
     // In Ask mode the same request asks for all three.
     r.state = setAttachmentMode(r.state, 'ask');
     const asked = await call(r, { attachments: ['a.txt', 'b.txt', 'c.txt'] }, { kind: 'deny' });

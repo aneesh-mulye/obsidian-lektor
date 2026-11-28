@@ -233,20 +233,31 @@ export interface ChatSummary {
 }
 
 export class ChatHistory {
+  #pending = Promise.resolve();
+
   constructor(private readonly storage: Storage) {}
+
+  /** Order writes across sessions, including a stopped chat's last save before deletion. */
+  private writeInOrder(operation: () => Promise<void>): Promise<void> {
+    const result = this.#pending.then(operation);
+    this.#pending = result.catch(() => undefined);
+    return result;
+  }
 
   /** Rejects with StorageError if the chat id is not a valid storage key. */
   async save(chat: Chat): Promise<void> {
-    await this.storage.write('chats', chat.id, JSON.stringify({ format: 'lektor-chat', version: 2, chat: toRecord(chat) }));
+    await this.writeInOrder(() => this.storage.write('chats', chat.id, JSON.stringify({ format: 'lektor-chat', version: 2, chat: toRecord(chat) })));
   }
 
   /** The chat, or null if it is missing or unreadable. A reply saved mid-stream loads as stopped. */
   async load(id: string): Promise<Chat | null> {
+    await this.#pending;
     return this.parse(id, await this.storage.read('chats', id));
   }
 
   /** Readable chats, newest first, and how many files could not be read. */
   async list(): Promise<{ chats: ChatSummary[]; unreadable: number }> {
+    await this.#pending;
     const chats: ChatSummary[] = [];
     let unreadable = 0;
     for (const id of await this.storage.list('chats')) {
@@ -263,9 +274,10 @@ export class ChatHistory {
 
   /** Chats that sent this note or attachment to a model (from their replies' context manifests). */
   async chatsSending(path: string): Promise<string[]> {
+    await this.#pending;
     const out: string[] = [];
     const sent = (m: Chat['messages'][number]) =>
-      m.role === 'assistant' && (m.context?.notes.some((n) => n.path === path) || m.context?.attachments?.some((a) => a.path === path));
+      m.role === 'assistant' && (m.context?.notes.some((n) => n.path === path) || m.context?.selections.some((s) => s.path === path) || m.context?.attachments?.some((a) => a.path === path));
     for (const id of await this.storage.list('chats')) {
       const chat = this.parse(id, await this.storage.read('chats', id));
       if (chat?.messages.some(sent)) out.push(id);
@@ -274,12 +286,14 @@ export class ChatHistory {
   }
 
   async delete(id: string): Promise<void> {
-    await this.storage.remove('chats', id);
+    await this.writeInOrder(() => this.storage.remove('chats', id));
   }
 
   /** Delete every chat file, readable or not. */
   async clearAll(): Promise<void> {
-    for (const id of await this.storage.list('chats')) await this.storage.remove('chats', id);
+    await this.writeInOrder(async () => {
+      for (const id of await this.storage.list('chats')) await this.storage.remove('chats', id);
+    });
   }
 
   private parse(id: string, text: string | null): Chat | null {

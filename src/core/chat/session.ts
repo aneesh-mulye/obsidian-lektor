@@ -50,7 +50,6 @@ export class ChatSession {
   #run = 0;
   #busy = false;
   #controller: AbortController | null = null;
-  #saving: Promise<void> = Promise.resolve();
   /** Real ÷ estimated prompt tokens from the last finished reply (INVARIANTS.md C6). */
   #calibration = 1;
   #approval: { id: string; resolve: (answer: boolean | readonly string[]) => void } | null = null;
@@ -110,8 +109,8 @@ export class ChatSession {
 
   /** Stop the live reply. It keeps what it has so far and never changes again. */
   stop(): void {
-    if (!this.#busy) return;
     this.#run += 1;
+    if (!this.#busy) return;
     this.#controller?.abort();
     this.#controller = null;
     // A waiting approval is declined.
@@ -178,19 +177,21 @@ export class ChatSession {
       const provider = this.deps.providers.get(model.provider);
       if (!provider) throw new Error(`The ${model.provider} backend is not available.`);
       // Fail closed: no stream unless the model's capabilities are known (DESIGN.md § The two hard rules).
+      const selected = this.#chat.context;
       const caps = await provider.capabilities(model.model);
       if (!live()) return;
       const window = caps.contextWindow;
       // The context is read fresh for every message; if it can't be, nothing is sent.
-      const prepared = this.deps.prepare ? await this.deps.prepare(this.#chat.context, { images: caps.images }) : null;
+      const prepared = this.deps.prepare ? await this.deps.prepare(selected, { images: caps.images }) : null;
       if (!live()) return;
 
+      if (selected !== this.#chat.context) throw new Error('The context changed while preparing this reply. Send again with the current chips.');
       const transcript = toRequestMessages(history);
       const head: ChatMessage[] = [
         ...(prepared?.message ? [{ role: 'system' as const, content: prepared.message }] : []),
         ...(prepared && prepared.images.length > 0 ? [imagesMessage(prepared.images)] : []),
       ];
-      const base: ChatMessage[] = [...head, ...transcript];
+      const body = [...transcript];
       if (prepared && prepared.skipped.length > 0) {
         const list = prepared.skipped.map((x) => `${x.path} (${x.reason})`).join('; ');
         this.#updateReply((r) => ({ ...r, notice: `Not sent: ${list}.` }));
@@ -199,7 +200,6 @@ export class ChatSession {
       const transient = new Map<string, Transient>();
       // Provider replay data (Claude's signed thinking) per tool round of this reply; never saved (INVARIANTS.md E2).
       const replays = new Map<number, unknown>();
-      const baseEstimate = (prepared?.tokens ?? 0) + messagesTokens(transcript, estimateTokens, MESSAGE_OVERHEAD);
       // One tool run (one budget) per user message (INVARIANTS.md T2).
       const editable = prepared ? [...new Set([...prepared.manifest.notes.map((n) => n.path), ...prepared.manifest.selections.map((x) => x.path)])] : [];
       const lastUser = history.at(-1);
@@ -210,12 +210,16 @@ export class ChatSession {
       if (preset) {
         const wanted = preset.output === 'findings' ? 'report_findings' : 'propose_edit';
         const delivery: Delivery = tools?.definitions.some((d) => d.name === wanted) ? 'tool' : tools?.fenced ? 'fenced' : 'none';
-        base.push({ role: 'system', content: presetInstructions(preset, delivery) });
+        body.push({ role: 'system', content: presetInstructions(preset, delivery) });
       }
       // Standing instructions (Prose mode) right after the context: the same every reply, so they stay in the cached part of
       // each request, before the conversation (INVARIANTS.md L7). A preset's prompt is this reply's alone and comes after it.
-      if (tools?.instructions) base.splice(prepared?.message ? 1 : 0, 0, { role: 'system', content: tools.instructions });
-      if (tools?.fenced) base.push({ role: 'system', content: tools.fenced.instructions });
+      const standing: ChatMessage[] = tools?.instructions ? [{ role: 'system', content: tools.instructions }] : [];
+      if (tools?.fenced) body.push({ role: 'system', content: tools.fenced.instructions });
+      const baseEstimate = (prepared?.tokens ?? 0) + messagesTokens([...standing, ...body], estimateTokens, MESSAGE_OVERHEAD);
+      head.splice(prepared?.message ? 1 : 0, 0, ...standing);
+      const base = [...head, ...body];
+      const toolTokens = tools?.definitions.length ? estimateTokens(JSON.stringify(tools.definitions)) : 0;
 
       // After a preset run, the next message most likely has the chat's own settings: its model, the globe, and the
       // tools a normal message gets. A backend that starts its next process ahead of time uses them (INVARIANTS.md L8).
@@ -232,19 +236,20 @@ export class ChatSession {
       for (let round = 0; ; round++) {
         const rounds = this.#reply()?.steps ?? [];
         const extra = roundMessages(rounds, transient, replays);
-        const estimate = baseEstimate + messagesTokens(extra, estimateTokens, MESSAGE_OVERHEAD);
+        const offerTools = caps.toolCalling === 'mcp' || round < MAX_TOOL_ROUNDS - 1;
+        const estimate = baseEstimate + messagesTokens(extra, estimateTokens, MESSAGE_OVERHEAD) + (offerTools ? toolTokens : 0);
         // Every round must fit (INVARIANTS.md C6, C7).
         if (!fits(estimate, this.#calibration, window)) {
           this.#end('error', tooLong(Math.ceil(estimate * this.#calibration), window));
           return;
         }
-        if (round === 0) await this.#recordContext(prepared, estimate);
+        if (round === 0) await this.#recordContext(prepared, estimate, live);
         else this.#updateReply((r) => ({ ...r, promptEstimate: estimate }));
         if (!live()) return;
 
         // The last round offers no tools, so the loop always ends with an answer.
         const mcp = caps.toolCalling === 'mcp';
-        const offered = !mcp && tools !== null && tools.definitions.length > 0 && round < MAX_TOOL_ROUNDS - 1 ? tools.definitions : undefined;
+        const offered = !mcp && tools !== null && tools.definitions.length > 0 && offerTools ? tools.definitions : undefined;
         // MCP backends (Claude Code) call Lektor's tools themselves, through the same tool run (INVARIANTS.md L6).
         const toolHost = mcp && tools !== null && tools.definitions.length > 0 ? this.#toolHost(tools, signal, live, transient) : undefined;
         // Backends with their own web tools use them only if the globe and the preset allow (DESIGN.md § Decided, before milestone 10).
@@ -261,7 +266,7 @@ export class ChatSession {
         );
         if (sink.replay !== undefined) replays.set(rounds.length, sink.replay);
         if (calls === null) {
-          if (tools?.fenced && run === this.#run) await this.#extractFenced(tools.fenced);
+          if (tools?.fenced && run === this.#run) await this.#extractFenced(tools.fenced, run);
           return;
         }
         if (!live()) return;
@@ -299,6 +304,7 @@ export class ChatSession {
     const { proposal, findings, transient: sent, shared, ...stored } = await tools.execute(call, signal, (request) => this.#askApproval(request), {
       choose: (request) => this.#askChoice(request),
       context: () => this.#chat.context,
+      sent: this.#reply()?.context ?? { notes: [], selections: [], backlinkLists: 0, excluded: 0 },
     });
     if (!live()) return null;
     if (proposal) this.#set({ ...this.#chat, proposals: { ...(this.#chat.proposals ?? {}), [proposal.id]: proposal } });
@@ -308,6 +314,7 @@ export class ChatSession {
       transient.set(call.id, sent);
       if (this.deps.storeFullTranscripts?.()) {
         const contextHash = await sha256(sent.content);
+        if (!live()) return null;
         this.#set({ ...this.#chat, sentContext: { ...(this.#chat.sentContext ?? {}), [contextHash]: sent.content } });
         result = { ...stored, contextHash };
       }
@@ -420,7 +427,7 @@ export class ChatSession {
     } finally {
       // The stream is finished or abandoned; let it clean up, but never wait on it.
       try {
-        void iterator.return?.();
+        void iterator.return?.().catch(() => undefined);
       } catch {
         // ignore
       }
@@ -428,10 +435,11 @@ export class ChatSession {
   }
 
   /** A finished reply from a model without tool calling: turn its fenced blocks into proposals or findings. */
-  async #extractFenced(fenced: NonNullable<ToolRun['fenced']>): Promise<void> {
+  async #extractFenced(fenced: NonNullable<ToolRun['fenced']>, run: number): Promise<void> {
     const reply = this.#reply();
     if (reply?.status !== 'complete') return;
     const { proposals, findings = [], problems } = await fenced.extract(reply.content);
+    if (this.#run !== run) return;
     if (proposals.length === 0 && findings.length === 0 && problems.length === 0) return;
     this.#set({
       ...this.#chat,
@@ -526,10 +534,11 @@ export class ChatSession {
   }
 
   /** Note on the reply what it was sent with; with full transcripts on, keep the text too. */
-  async #recordContext(prepared: PreparedContext | null, estimate: number): Promise<void> {
+  async #recordContext(prepared: PreparedContext | null, estimate: number, live: () => boolean): Promise<void> {
     let contextHash: string | undefined;
     if (prepared?.message && this.deps.storeFullTranscripts?.()) {
       contextHash = await sha256(prepared.message);
+      if (!live()) return;
       this.#set({ ...this.#chat, sentContext: { ...(this.#chat.sentContext ?? {}), [contextHash]: prepared.message } });
     }
     const manifest: ContextManifest | undefined = prepared?.manifest;
@@ -580,10 +589,7 @@ export class ChatSession {
 
   #persist(): void {
     if (this.#chat.messages.length === 0) return;
-    const snapshot = this.#chat;
-    this.#saving = this.#saving
-      .then(() => this.deps.save(snapshot))
-      .catch((err: unknown) => this.deps.onSaveError?.(err));
+    void this.deps.save(this.#chat).catch((err: unknown) => this.deps.onSaveError?.(err));
   }
 }
 

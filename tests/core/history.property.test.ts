@@ -93,7 +93,7 @@ const message: fc.Arbitrary<Message> = fc.oneof(
         context: fc.record(
           {
             notes: fc.array(fc.record({ path: fc.constantFrom('a.md', 'b.md', 'Private/c.md'), hash: fc.constant('h') }), { maxLength: 2 }),
-            selections: fc.constant([] as Array<{ path: string; hash: string }>),
+            selections: fc.array(fc.record({ path: fc.constantFrom('selection.md', 'a.md'), hash: fc.constant('h') }), { maxLength: 2 }),
             attachments: fc.array(fc.record({ path: fc.constantFrom('img.png', 'a.txt'), hash: fc.constant('h') }), { maxLength: 2 }),
             backlinkLists: fc.nat({ max: 3 }),
             excluded: fc.nat({ max: 3 }),
@@ -354,12 +354,12 @@ describe('ChatHistory (INVARIANTS.md H1–H3)', () => {
 
   it('H5: chatsSending finds exactly the chats whose replies sent the note or attachment', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.uniqueArray(fc.constantFrom('a1', 'b2', 'c3', 'd4'), { maxLength: 4 }).chain((ids) => fc.tuple(...ids.map((id) => chat(id)))), fc.constantFrom('a.md', 'b.md', 'Private/c.md', 'img.png', 'a.txt'), async (chats, path) => {
+      fc.asyncProperty(fc.uniqueArray(fc.constantFrom('a1', 'b2', 'c3', 'd4'), { maxLength: 4 }).chain((ids) => fc.tuple(...ids.map((id) => chat(id)))), fc.constantFrom('a.md', 'b.md', 'Private/c.md', 'img.png', 'a.txt', 'selection.md'), async (chats, path) => {
         const storage = new MemStorage();
         const history = new ChatHistory(storage);
         for (const c of chats) await history.save(c);
         storage.files.set('chats/zz9', '{broken');
-        const sent = (m: Chat['messages'][number]) => m.role === 'assistant' && [...(m.context?.notes ?? []), ...(m.context?.attachments ?? [])].some((n) => n.path === path);
+        const sent = (m: Chat['messages'][number]) => m.role === 'assistant' && [...(m.context?.notes ?? []), ...(m.context?.selections ?? []), ...(m.context?.attachments ?? [])].some((n) => n.path === path);
         const expected = chats.filter((c) => c.messages.some(sent)).map((c) => c.id).sort();
         expect((await history.chatsSending(path)).sort()).toEqual(expected);
       }),
