@@ -524,7 +524,7 @@ describe('the requestUrl fallback (INVARIANTS.md E4)', () => {
     const fallback = new FakeHttp(() => ({ body: sse }));
     const p = new OpenAICompatProvider(access(endpointFor('openai'), primary, fallback));
     const first = await collect(p.stream(request, new AbortController().signal));
-    expect(first).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringMatching(/may have reached/i) }));
+    expect(first.find((e) => e.type === 'error')?.message).toMatch(/may have reached/i);
     expect(fallback.requests).toHaveLength(0);
     const second = await collect(p.stream(request, new AbortController().signal));
     expect(second).toContainEqual({ type: 'notice', message: NO_STREAMING });
