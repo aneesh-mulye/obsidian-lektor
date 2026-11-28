@@ -82,8 +82,9 @@ const imageText = (m: ChatMessage[]) =>
     .map((i) => latin1(i.data))
     .join('\n');
 
-function setup(vision: boolean, storeFull: boolean, script: Scripted['script']) {
+function setup(vision: boolean, storeFull: boolean, script: Scripted['script'], linkedAttachment = false) {
   const w = testWorld();
+  if (linkedAttachment) w.spec.notes[0]!.links.push('notes.txt');
   const { index } = openWorld(w);
   const registry = new ToolRegistry();
   registry.register(requestContextTool({ index, maxDepth: () => 3 }));
@@ -137,6 +138,21 @@ const ask = (args: unknown): ChatEvent[] => [
 ];
 
 describe('shared items through the session (INVARIANTS.md A4)', () => {
+  it('rechecks automatic attachment sharing after a mixed request waits for approval', async () => {
+    const { session, provider } = setup(false, false, [() => ask({ notes: ['b.md'], attachments: ['notes.txt'] })], true);
+    session.setContext({ ...session.chat.context, attachmentMode: 'allowed' });
+    session.send('Review');
+    await until(() => waiting(session), 'the card');
+    const reply = session.chat.messages.at(-1)!;
+    if (reply.role !== 'assistant' || !reply.approval) throw new Error('expected an approval');
+    expect(reply.approval.items?.map((i) => i.id)).toEqual(['b.md']);
+    session.setContext({ ...session.chat.context, attachmentMode: 'ask' });
+    session.answerApproval(reply.approval.id, true, ['b.md']);
+    await until(() => idle(session), 'the reply');
+    expect(text(provider.requests[1]!.messages)).toContain('BSENT');
+    expect(text(provider.requests[1]!.messages)).not.toContain('TXTSENT');
+  });
+
   it('A4: sent in full for the rest of the reply, chips and manifest afterwards, paths only in history', async () => {
     await fc.assert(
       fc.asyncProperty(fc.subarray(['b.md', 'c.md', 'img.png', 'notes.txt']), fc.boolean(), fc.boolean(), async (ticked, vision, storeFull) => {

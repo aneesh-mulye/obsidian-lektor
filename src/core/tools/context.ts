@@ -70,14 +70,17 @@ export function requestContextTool(deps: RequestContextDeps): Tool<RequestArgs> 
       if (!scope || !ctx.choose) throw new ToolError('request_context is not available here.');
       const { index } = deps;
       const rulesKey = index.refreshExclusions();
-      const mode = attachmentModeOf(scope.state, scope.fallbackMode);
-      const plan = planContext(scope.state, index, scope.fallbackMode);
+      const initial = scope.state;
+      const fallbackMode = scope.fallbackMode;
+      const version = index.version;
+      const mode = attachmentModeOf(initial, fallbackMode);
+      const plan = planContext(initial, index, fallbackMode);
       // A chip can follow the editor to a different note while the model is answering.
       // Only files in the live chips AND in this reply may grant access without a card.
-      if (scope.sent) {
-        const notes = new Set(scope.sent.notes.map((n) => n.path));
-        const files = new Set(scope.sent.attachments?.map((a) => a.path));
-        plan.notes = plan.notes.filter((n) => notes.has(n.path));
+      const sentNotes = scope.sent && new Set(scope.sent.notes.map((n) => n.path));
+      if (sentNotes) {
+        const files = new Set(scope.sent?.attachments?.map((a) => a.path));
+        plan.notes = plan.notes.filter((n) => sentNotes.has(n.path));
         plan.attachments = plan.attachments.filter((a) => files.has(a.path));
       }
       const found = resolveRequest(args, index, plan, scope.accepts, deps.maxDepth());
@@ -90,10 +93,21 @@ export function requestContextTool(deps: RequestContextDeps): Tool<RequestArgs> 
       if (found.items.length === 0) return nothing(found.already.length > 0 ? 'already in context' : 'nothing matched');
 
       // Allowed mode: an attachment linked from a note in context is granted without a prompt, unless the user withheld it.
-      const withheld = new Set(scope.state.withheld ?? []);
+      const withheld = new Set(initial.withheld ?? []);
       const linked = new Set(plan.notes.flatMap((n) => index.linkedAttachments(n.path).files));
       const auto = (i: RequestItem) => mode === 'allowed' && i.kind === 'attachment' && i.unavailable === undefined && linked.has(i.path) && !withheld.has(i.path);
-      const granted = found.items.filter(auto);
+      const automatic = found.items.filter(auto);
+      const granted = [...automatic];
+      // A mixed request can wait on a card while the editor follows another note or the
+      // user changes attachment permissions. Recheck only the grants made without a click.
+      const stillAllowed = (): Set<string> => {
+        const current = scope.state;
+        if (current === initial && scope.fallbackMode === fallbackMode && index.version === version) return new Set(automatic.map((a) => a.path));
+        if (attachmentModeOf(current, scope.fallbackMode) !== 'allowed') return new Set();
+        const live = planContext(current, index, scope.fallbackMode);
+        return new Set(live.notes.filter((n) => !sentNotes || sentNotes.has(n.path))
+          .flatMap((n) => index.linkedAttachments(n.path).files).filter((path) => !current.withheld?.includes(path)));
+      };
       const ask = found.items.filter((i) => !auto(i));
       if (ask.length > 0) {
         const offered = new Map(ask.filter((i) => i.unavailable === undefined).map((i) => [i.path, i]));
@@ -104,6 +118,10 @@ export function requestContextTool(deps: RequestContextDeps): Tool<RequestArgs> 
           items: ask.map((i) => ({ id: i.path, kind: i.kind, label: i.path, tokens: i.tokens, ...(i.unavailable ? { unavailable: i.unavailable } : {}) })),
           ...(found.excluded > 0 ? { note: `${plural(found.excluded, 'excluded item')} not listed` } : {}),
         });
+        if (automatic.length) {
+          const allowed = stillAllowed();
+          granted.splice(0, granted.length, ...automatic.filter((a) => allowed.has(a.path)));
+        }
         // Only what was offered and could be sent; anything else the answer names is ignored.
         for (const id of new Set(ticked)) {
           const item = offered.get(id);
@@ -145,6 +163,12 @@ export function requestContextTool(deps: RequestContextDeps): Tool<RequestArgs> 
         manifest.attachments.push({ path: item.path, hash: r.hash });
       }
       if (index.refreshExclusions() !== rulesKey) return { content: NOTHING_SHARED, summary: 'exclusions changed' };
+      if (automatic.length) {
+        const allowed = stillAllowed();
+        if (automatic.some((a) => shared.attachments.includes(a.path) && !allowed.has(a.path))) {
+          return { content: NOTHING_SHARED, summary: 'context changed during the request' };
+        }
+      }
       if (items.length === 0) return nothing('could not be read');
 
       const paths = items.map((i) => i.path);

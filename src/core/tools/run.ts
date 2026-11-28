@@ -90,7 +90,7 @@ export function toolRuns(registry: ToolRegistry, options: ToolRunOptions): Tools
         ...(proseNote ? { instructions: PROSE } : {}),
         definitions: registry.definitions(names),
         async execute(call, signal, approve, extra) {
-          const fallbackMode = options.attachmentMode?.() ?? 'ask';
+          const getContext = extra?.context;
           const result = await registry.execute(call, enabled, budget, {
             signal,
             knownUrls: known,
@@ -98,7 +98,12 @@ export function toolRuns(registry: ToolRegistry, options: ToolRunOptions): Tools
             editable: editableSet,
             model,
             ...(extra?.choose ? { choose: extra.choose } : {}),
-            ...(extra?.context ? { context: { state: extra.context(), ...(extra.sent ? { sent: extra.sent } : {}), fallbackMode, accepts: { images: capabilities.images } } } : {}),
+            ...(getContext ? { context: {
+              get state() { return getContext(); },
+              get fallbackMode() { return options.attachmentMode?.() ?? 'ask'; },
+              ...(extra?.sent ? { sent: extra.sent } : {}),
+              accepts: { images: capabilities.images },
+            } } : {}),
           });
           for (const u of result.urls ?? []) known.add(u);
           // Shared notes are now in context: the model may propose edits to them, and fetch the URLs they contain.
