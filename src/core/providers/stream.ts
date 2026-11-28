@@ -35,14 +35,26 @@ export async function* guardStream(inner: () => AsyncIterable<ChatEvent>, signal
 
   let iterator: AsyncIterator<ChatEvent> | undefined;
   try {
-    iterator = inner()[Symbol.asyncIterator]();
+    try {
+      iterator = inner()[Symbol.asyncIterator]();
+    } catch (err) {
+      yield* fail(describe(err));
+      return;
+    }
     for (;;) {
       let step: IteratorResult<ChatEvent>;
+      let stopped!: () => void;
+      const abort = new Promise<IteratorResult<ChatEvent>>((resolve) => {
+        stopped = () => resolve({ done: true, value: undefined });
+        signal.addEventListener('abort', stopped, { once: true });
+      });
       try {
-        step = await iterator.next();
+        step = await Promise.race([iterator.next(), abort]);
       } catch (err) {
         yield* fail(describe(err));
         return;
+      } finally {
+        signal.removeEventListener('abort', stopped);
       }
       if (signal.aborted) {
         yield done('aborted');
@@ -65,7 +77,7 @@ export async function* guardStream(inner: () => AsyncIterable<ChatEvent>, signal
     }
   } finally {
     try {
-      void iterator?.return?.();
+      void iterator?.return?.().catch(() => undefined);
     } catch {
       // The inner stream is being abandoned; nothing more to do.
     }

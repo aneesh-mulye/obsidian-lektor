@@ -50,10 +50,12 @@ export class RequestUrlHttpClient implements HttpClient {
       ...(req.body !== undefined ? { body: req.body } : {}),
       throw: false,
     });
+    let onAbort!: () => void;
     const aborted = new Promise<never>((_, reject) => {
-      req.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+      req.signal?.addEventListener('abort', onAbort, { once: true });
     });
-    const res = await Promise.race([pending, aborted]);
+    const res = await Promise.race([pending, aborted]).finally(() => req.signal?.removeEventListener('abort', onAbort));
     const lower: Record<string, string> = {};
     for (const [k, v] of Object.entries(res.headers)) lower[k.toLowerCase()] = v;
     const bytes = new Uint8Array(res.arrayBuffer);

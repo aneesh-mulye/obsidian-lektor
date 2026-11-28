@@ -67,9 +67,9 @@ export function serverMessage(body: string): string | null {
   try {
     const parsed = JSON.parse(body) as { error?: unknown; message?: unknown };
     const e = parsed.error;
-    if (typeof e === 'string' && e) return e.slice(0, 500);
-    if (e && typeof e === 'object' && typeof (e as { message?: unknown }).message === 'string') return ((e as { message: string }).message || '').slice(0, 500) || null;
-    if (typeof parsed.message === 'string' && parsed.message) return parsed.message.slice(0, 500);
+    if (typeof e === 'string' && e) return e;
+    if (e && typeof e === 'object' && typeof (e as { message?: unknown }).message === 'string') return (e as { message: string }).message || null;
+    if (typeof parsed.message === 'string' && parsed.message) return parsed.message;
   } catch {
     // not JSON
   }
@@ -78,8 +78,7 @@ export function serverMessage(body: string): string | null {
 
 /** Remove a key (and any long run of it) from text that will be shown or stored. */
 export function scrub(text: string, key: string): string {
-  if (key.length < 4) return text;
-  return text.split(key).join('[key]');
+  return (key === '' ? text : text.split(key).join('[key]')).slice(0, 500);
 }
 
 /** The server's root: the base URL without a trailing `/v1`. */

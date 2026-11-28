@@ -29,14 +29,15 @@ export interface HttpClient {
 
 /** Read a whole body as UTF-8 text, up to `limit` bytes (the rest is dropped). */
 export async function readText(body: AsyncIterable<Uint8Array>, limit = 4 * 1024 * 1024): Promise<string> {
+  if (limit <= 0) return '';
   const decoder = new TextDecoder();
   let out = '';
   let seen = 0;
   for await (const chunk of body) {
-    if (seen >= limit) break;
     const part = chunk.length + seen > limit ? chunk.subarray(0, limit - seen) : chunk;
     seen += part.length;
     out += decoder.decode(part, { stream: true });
+    if (seen >= limit) break;
   }
   return out + decoder.decode();
 }

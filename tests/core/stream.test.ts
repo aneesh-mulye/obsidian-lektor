@@ -20,6 +20,18 @@ describe('guardStream', () => {
     expect(events).toEqual([{ type: 'text', text: 'a' }, { type: 'done', reason: 'aborted' }]);
   });
 
+  it('finishes when stopped while waiting for a silent provider', async () => {
+    async function* silent(): AsyncGenerator<ChatEvent> {
+      yield await new Promise<ChatEvent>(() => {});
+    }
+    const controller = new AbortController();
+    const stream = guardStream(silent, controller.signal);
+    const pending = stream.next();
+    controller.abort();
+    expect(await pending).toMatchObject({ value: { type: 'done', reason: 'aborted' } });
+    expect((await stream.next()).done).toBe(true);
+  });
+
   it('drops anything a provider yields after done', async () => {
     async function* chatty(): AsyncGenerator<ChatEvent> {
       await Promise.resolve();

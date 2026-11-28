@@ -5,15 +5,32 @@
 
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { FallbackHttpClient, type HttpClient, type HttpRequest, type HttpResponse } from '../../src/core/http';
+import { readText, FallbackHttpClient, type HttpClient, type HttpRequest, type HttpResponse } from '../../src/core/http';
 import { AnthropicCompatProvider, anthropicBody } from '../../src/core/providers/anthropic';
-import { NO_STREAMING } from '../../src/core/providers/compat';
+import { NO_STREAMING, scrub, serverMessage } from '../../src/core/providers/compat';
 import { OpenAICompatProvider, openAIBody } from '../../src/core/providers/openai';
 import { decodeSse } from '../../src/core/providers/sse';
 import type { ChatEvent, ChatMessage, ChatRequest, ToolCall } from '../../src/core/providers/types';
 import type { Endpoint } from '../../src/core/settings';
 
 const KEY = 'sk-test-SECRETKEY-1234567890';
+
+describe('endpoint errors and bounded response bodies', () => {
+  it('redacts secrets before truncating a server error, including short local keys', () => {
+    const message = 'x'.repeat(490) + KEY;
+    expect(scrub(serverMessage(JSON.stringify({ error: message }))!, KEY)).toBe('x'.repeat(490) + '[key]');
+    expect(scrub('invalid abc', 'abc')).toBe('invalid [key]');
+  });
+
+  it('finishes at the byte limit without waiting for another chunk', async () => {
+    async function* body() {
+      yield new Uint8Array([65, 66]);
+      throw new Error('Read past the limit');
+    }
+    expect(await readText(body(), 1)).toBe('A');
+    expect(await readText(body(), 2)).toBe('AB');
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Fakes
