@@ -2,6 +2,15 @@
 
 Each release's notes are the section for its version below; the release workflow publishes them as the GitHub release's description and refuses to release a version that has no section here.
 
+## 0.1.5
+
+- When you share a selection, Lektor checks proposed edits and findings only against the passages you shared. A matching phrase elsewhere in the note no longer affects the result. Older selection-only review cards appear as stale if Lektor cannot verify their positions.
+- Sharing requests now respect changes you make while the approval card is open, including switching notes or changing attachment permissions.
+- Reverting a proposed note checks for unsaved editor changes before moving it to the trash. Creating a proposed note also rechecks its destination when you click Create.
+- If a compatible model server may already have received a generation request, Lektor asks you to use Regenerate before trying again. Stopping a stalled stream now ends the reply, and Lektor removes API keys before shortening server error messages.
+- Claude Code and Codex recheck the installed CLI version before a chat. Codex also verifies the complete tool list and both MCP resource lists for direct-tool models.
+- Deleting a chat waits for pending saves so an earlier save cannot bring the chat back.
+
 ## 0.1.4
 
 Addresses the Community directory's review of 0.1.3.
