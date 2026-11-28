@@ -737,7 +737,7 @@ Decisions (2026-11-26, before milestone 9):
 - **Keys:** any number of named endpoints, each of kind OpenAI- or Anthropic-compatible, at any http(s) URL. An endpoint may name an Obsidian secret holding an API key. The key is read only when a request is sent, and is never stored in Lektor's settings or chats.
 - **Raw HTTP:** both adapters speak their protocol directly, through `Http.ts` (the network gate is unchanged), with no SDK.
 - **Capabilities:** each endpoint has settings for context length, tool calling, images and (Anthropic) output limit. What the server reports wins: Anthropic's `max_input_tokens` and `image_input`, vLLM's `max_model_len`, LM Studio's `/api/v0/models`, llama.cpp's `/props`.
-- **CORS:** replies stream through `fetch`. If the request fails before any response arrives (a server that doesn't allow Obsidian's origin), Lektor sends it once through Obsidian's `requestUrl`, which isn't subject to CORS but doesn't stream. The reply then arrives all at once, with a notice saying why.
+- **CORS:** replies stream through `fetch`. If the request fails before any response arrives, a GET can retry through Obsidian's `requestUrl`. A generation POST ends with a delivery-uncertain error. The next explicit attempt uses `requestUrl`. The reply then arrives all at once, with a notice saying why.
 - **Claude's thinking:** the thinking blocks Claude returns with a tool call (signatures included) are sent back unchanged in that turn for the rest of the reply. They are kept in memory only, and later messages start without them.
 
 Shared generator, the **wire world**: random `ChatRequest`s (system messages anywhere, user messages with and without images, assistant turns with text and tool calls, tool results, Unicode everywhere) and random valid SSE streams of each protocol (text, reasoning or thinking, tool calls whose arguments arrive in random fragments, parallel tool calls, usage, every stop reason, error events, pings and comments), cut into random chunks with LF or CRLF line ends.
@@ -781,7 +781,7 @@ Shared generator, the **wire world**: random `ChatRequest`s (system messages any
 
 - **Generator:** a primary client that fails before responding, fails after starting a response, succeeds, or is aborted; and a fallback client that does the same.
 - **Property:**
-  - The fallback is used only when the primary failed before any response, and not on an abort.
+  - Across generated sequences of GETs and POSTs, only GETs retry immediately after a transport failure. A POST uses exactly one transport per attempt. An abort leaves the transport choice alone.
   - Once a response has started, nothing is retried.
   - After one fallback, that endpoint goes straight to the fallback client for the rest of the session.
   - The caller is told once that streaming is unavailable.

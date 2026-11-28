@@ -42,14 +42,17 @@ export async function readText(body: AsyncIterable<Uint8Array>, limit = 4 * 1024
   return out + decoder.decode();
 }
 
-/**
- * Streaming through `primary` (fetch), except for servers that refuse it before answering (CORS):
- * those get the request once through `fallback` (Obsidian's requestUrl, which doesn't stream), and
- * every later request goes there directly (INVARIANTS.md E4). Nothing is ever sent twice once a
- * response has started, and an abort is never retried.
- */
+/** A rejected fetch cannot establish whether the server accepted a generation. */
+export class UncertainDeliveryError extends Error {
+  constructor() {
+    super('The generation request may have reached the server. Use Regenerate to try again through Obsidian’s non-streaming connection.');
+  }
+}
+
+/** GETs may retry immediately. POSTs switch transport only for future attempts (E4). */
 export class FallbackHttpClient implements HttpClient {
   #fallen = false;
+  #notified = false;
 
   constructor(
     private readonly primary: HttpClient,
@@ -64,16 +67,27 @@ export class FallbackHttpClient implements HttpClient {
   }
 
   async request(req: HttpRequest): Promise<HttpResponse> {
-    if (this.#fallen) return this.fallback.request(req);
+    if (this.#fallen) return this.useFallback(req);
     try {
       return await this.primary.request(req);
     } catch (err) {
       // An abort, or a failure we were told about after the user stopped, is final.
       if (req.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) throw err;
-      const res = await this.fallback.request(req);
-      this.#fallen = true;
-      this.onFallback();
-      return res;
+      if (req.method === 'POST') {
+        this.#fallen = true;
+        throw new UncertainDeliveryError();
+      }
+      return this.useFallback(req);
     }
+  }
+
+  private async useFallback(req: HttpRequest): Promise<HttpResponse> {
+    const res = await this.fallback.request(req);
+    this.#fallen = true;
+    if (!this.#notified) {
+      this.#notified = true;
+      this.onFallback();
+    }
+    return res;
   }
 }

@@ -455,7 +455,7 @@ Build in this order; each milestone ends usable and with its tests passing. Don'
   - The built-ins live in code. Saving an edited built-in writes a file with the same id, which takes precedence. "Reset to built-in" deletes that file, and a setting hides a built-in.
 - *(2026-11-26, before milestone 9)* OpenAI- and Anthropic-compatible endpoints.
   - Any number of named endpoints, each OpenAI- or Anthropic-compatible, at any http(s) URL, with an optional API key held in Obsidian's SecretStorage (settings keep only the secret's name). This makes cloud APIs possible too; the v1 non-goal is relaxed to "no cloud-specific features".
-  - Both adapters speak raw HTTP through the single network file. Replies stream through `fetch`; a server that refuses Obsidian's origin (CORS) gets the request once through `requestUrl`, which doesn't stream, and the reply says so.
+  - Both adapters speak raw HTTP through the single network file. Replies stream through `fetch`. If it fails before a response, a GET may use `requestUrl` immediately. A generation POST may already have reached the server. Lektor reports that uncertainty and uses `requestUrl` for the next explicit attempt.
   - Capabilities come from endpoint settings, overridden by whatever the server reports (Anthropic's model list, vLLM, LM Studio, llama.cpp).
   - Claude's signed thinking blocks are sent back unchanged within a reply's tool loop, in memory only.
 - *(2026-11-27, before milestone 10)* The Claude Code bridge.

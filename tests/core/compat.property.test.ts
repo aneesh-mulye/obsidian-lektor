@@ -469,7 +469,7 @@ describe('the requestUrl fallback (INVARIANTS.md E4)', () => {
   type Mode = 'ok' | 'throws' | 'abort';
   it('E4: falls back only before any response and never on abort; then stays on the fallback; tells once', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.array(fc.tuple(fc.constantFrom<Mode>('ok', 'throws', 'abort'), fc.constantFrom<Mode>('ok', 'throws')), { minLength: 1, maxLength: 5 }), async (plan) => {
+      fc.asyncProperty(fc.array(fc.tuple(fc.constantFrom<Mode>('ok', 'throws', 'abort'), fc.constantFrom<Mode>('ok', 'throws'), fc.constantFrom('GET' as const, 'POST' as const)), { minLength: 1, maxLength: 5 }), async (plan) => {
         let i = 0;
         const sent = { primary: 0, fallback: 0 };
         let told = 0;
@@ -492,24 +492,27 @@ describe('the requestUrl fallback (INVARIANTS.md E4)', () => {
         };
         const client = new FallbackHttpClient(primary, fallback, () => told++);
         let fallen = false;
+        let usedFallback = false;
         for (; i < plan.length; i++) {
-          const [p, f] = plan[i]!;
+          const [p, f, method] = plan[i]!;
           const before = { ...sent };
           const ctl = new AbortController();
-          const ok = await client.request({ url: 'u', method: 'POST', signal: ctl.signal }).then(() => true, () => false);
+          const ok = await client.request({ url: 'u', method, signal: ctl.signal }).then(() => true, () => false);
           if (fallen) {
+            usedFallback ||= f === 'ok';
             expect(sent.primary).toBe(before.primary); // straight to the fallback
             expect(sent.fallback).toBe(before.fallback + 1);
             expect(ok).toBe(f === 'ok');
             continue;
           }
           expect(sent.primary).toBe(before.primary + 1);
-          // Only a failure before any response, and not an abort, is tried again, once.
-          expect(sent.fallback).toBe(before.fallback + (p === 'throws' ? 1 : 0));
-          expect(ok).toBe(p === 'ok' || (p === 'throws' && f === 'ok'));
-          if (p === 'throws' && f === 'ok') fallen = true;
+          const retry = method === 'GET' && p === 'throws';
+          expect(sent.fallback).toBe(before.fallback + (retry ? 1 : 0));
+          expect(ok).toBe(p === 'ok' || (retry && f === 'ok'));
+          usedFallback ||= retry && f === 'ok';
+          fallen = p === 'throws' && (method === 'POST' || f === 'ok');
         }
-        expect(told).toBe(fallen ? 1 : 0);
+        expect(told).toBe(usedFallback ? 1 : 0);
         expect(client.fallen).toBe(fallen);
       }),
     );
@@ -521,9 +524,12 @@ describe('the requestUrl fallback (INVARIANTS.md E4)', () => {
     const fallback = new FakeHttp(() => ({ body: sse }));
     const p = new OpenAICompatProvider(access(endpointFor('openai'), primary, fallback));
     const first = await collect(p.stream(request, new AbortController().signal));
+    expect(first).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringMatching(/may have reached/i) }));
+    expect(fallback.requests).toHaveLength(0);
     const second = await collect(p.stream(request, new AbortController().signal));
-    expect(first).toContainEqual({ type: 'notice', message: NO_STREAMING });
-    expect(second.some((e) => e.type === 'notice')).toBe(false);
+    expect(second).toContainEqual({ type: 'notice', message: NO_STREAMING });
+    const third = await collect(p.stream(request, new AbortController().signal));
+    expect(third.some((e) => e.type === 'notice')).toBe(false);
     expect(join(second, 'text')).toBe('hi');
     expect(primary.requests).toHaveLength(1);
   });

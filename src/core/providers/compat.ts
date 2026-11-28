@@ -8,7 +8,7 @@
  * the notice when a server can't stream to Obsidian.
  */
 
-import { FallbackHttpClient, type HttpClient, type HttpRequest, type HttpResponse, readText } from '../http';
+import { FallbackHttpClient, UncertainDeliveryError, type HttpClient, type HttpRequest, type HttpResponse, readText } from '../http';
 import type { ReadonlyEndpoint } from '../settings';
 import { ProviderError } from './stream';
 
@@ -23,7 +23,7 @@ export interface EndpointAccess {
 }
 
 export const NO_STREAMING =
-  'This server doesn’t allow Obsidian to stream replies (CORS), so replies arrive all at once. Allowing the origin app://obsidian.md on the server fixes that.';
+  'The streaming connection failed. Lektor is using Obsidian’s non-streaming connection, so replies arrive all at once.';
 
 /** One endpoint's HTTP: fetch first, requestUrl after a CORS refusal (INVARIANTS.md E4). */
 export class EndpointHttp {
@@ -50,7 +50,8 @@ export class EndpointHttp {
     try {
       return await this.#client.request(req);
     } catch (err) {
-      if (req.signal?.aborted) throw err;
+      if (req.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) throw err;
+      if (err instanceof UncertainDeliveryError) throw new ProviderError(err.message);
       throw new ProviderError(`Could not reach ${this.label()} at ${this.access.settings().baseUrl}. Is it running?`);
     }
   }
