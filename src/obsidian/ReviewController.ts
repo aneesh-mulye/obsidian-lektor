@@ -222,13 +222,19 @@ export class ReviewController implements EditApplier {
 
     const extension: Extension = [marks, plugin_, findingHover];
     plugin.registerEditorExtension(extension);
+    let redrawTimer: number | null = null;
     const unsubscribe = source.subscribe(() => {
       // Never inside another update: the source can change because of an editor transaction.
-      window.setTimeout(() => {
+      if (redrawTimer !== null) return;
+      redrawTimer = window.requestAnimationFrame(() => {
+        redrawTimer = null;
         for (const v of views) redraw(v);
-      }, 0);
+      });
     });
-    plugin.register(unsubscribe);
+    plugin.register(() => {
+      unsubscribe();
+      if (redrawTimer !== null) window.cancelAnimationFrame(redrawTimer);
+    });
   }
 
   private openEditor(path: string): Editor | null {
@@ -250,7 +256,7 @@ class HunkWidget extends WidgetType {
   }
 
   override eq(other: HunkWidget): boolean {
-    return other.mark.hunkId === this.mark.hunkId && other.mark.insert === this.mark.insert && other.reason === this.reason;
+    return other.mark.proposalId === this.mark.proposalId && other.mark.hunkId === this.mark.hunkId && other.mark.insert === this.mark.insert && other.reason === this.reason;
   }
 
   toDOM(): HTMLElement {

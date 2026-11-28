@@ -292,7 +292,7 @@ function world(texts: readonly string[]): World {
   const vault = new EditorVault();
   texts.forEach((t, i) => vault.notes.set(PATHS[i]!, t));
   const log = new EditLog(new MemStorage(), id);
-  const manager = new ReviewManager({ applier: vault, log, readNote: (p) => Promise.resolve(vault.notes.get(p)!), clock: { now: () => 0 } });
+  const manager = new ReviewManager({ isExcluded: () => false, applier: vault, log, readNote: (p) => Promise.resolve(vault.notes.get(p)!), clock: { now: () => 0 } });
   const hosts = [new Host('chat0'), new Host('chat1')];
   return {
     vault, log, manager, hosts, open: 0,
@@ -362,6 +362,21 @@ describe('undo and redo follow the note (INVARIANTS.md B6)', () => {
         },
       ),
     );
+  });
+
+  it('remembers the note before typing that the editor grouped with the first accept (seed -2075580687)', async () => {
+    const original = 'the the the ';
+    const w = world([original, 'unused']);
+    const proposal = proposeEdit({ path: 'a.md', edits: [{ find: original, replace: '' }] }, { text: original, id: id(), hunkId: id, createdAt: 0, model: MODEL });
+    if (!proposal.ok) throw new Error(proposal.error);
+    host(w).add(proposal.proposal);
+    await report(w, 'a.md');
+    w.vault.change('a.md', '§1 ' + original);
+    const hunk = proposal.proposal.hunks[0]!;
+    await accept(w, proposal.proposal, hunk.id, true);
+    w.vault.undo('a.md');
+    await report(w, 'a.md');
+    expect(statuses(host(w)).get(hunk.id)).toBe('pending');
   });
 
   it('B6: Ctrl+Z after Accept takes the card back to pending, Ctrl+Shift+Z accepts it again, and the history says so', async () => {

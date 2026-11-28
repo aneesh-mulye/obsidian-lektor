@@ -117,7 +117,7 @@ export function locateHunk(text: string, p: EditProposal, hunkId: string): Splic
 }
 
 /** Why a proposed new-note path is not allowed, or null if it is. */
-export function newNotePathProblem(path: string, isExcluded: (p: string) => boolean, exists: (p: string) => boolean): string | null {
+export function newNotePathProblem(path: string, isExcluded: (p: string) => boolean, exists?: (p: string) => boolean): string | null {
   const segments = path.split('/');
   if (!path.toLowerCase().endsWith('.md')) return 'The path must end in .md.';
   // eslint-disable-next-line no-control-regex -- control characters are exactly what we reject
@@ -125,7 +125,7 @@ export function newNotePathProblem(path: string, isExcluded: (p: string) => bool
     return 'That is not a valid note path. Use folder/name.md, without leading slashes, dots or special characters.';
   }
   if (isExcluded(path)) return 'That path is in an excluded folder.';
-  if (exists(path)) return 'A note already exists at that path. Use propose_edit to change it.';
+  if (exists?.(path)) return 'A note already exists at that path. Use propose_edit to change it.';
   return null;
 }
 

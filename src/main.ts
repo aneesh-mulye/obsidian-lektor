@@ -188,6 +188,7 @@ export default class LektorPlugin extends Plugin {
     const controller = new ReviewController(this.app);
     const review = new ReviewManager({
       applier: controller,
+      isExcluded: (path) => this.broker.index.isExcluded(path),
       log: editLog,
       readNote: (path) => this.broker.index.read(path),
       editorText: (path) => controller.editorText(path),

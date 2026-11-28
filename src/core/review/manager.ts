@@ -15,7 +15,7 @@
 import type { Chat, Clock } from '../chat/types';
 import type { EditLog, LogEntry } from './log';
 import { fingerprint } from './fingerprint';
-import { editTextNow, locateHunk } from './proposals';
+import { editTextNow, locateHunk, newNotePathProblem } from './proposals';
 import { type RebaseResult, rebase, staleness } from './rebase';
 import type { EditApplier, EditProposal, HunkRecord, NoteProposal, Proposal, Splice } from './types';
 
@@ -94,6 +94,7 @@ export class ReviewManager {
   constructor(
     private readonly deps: {
       applier: EditApplier;
+      isExcluded: (path: string) => boolean;
       log: EditLog;
       /** The note's current text (through ContextBroker). */
       readNote: (path: string) => Promise<string>;
@@ -212,12 +213,13 @@ export class ReviewManager {
    * leave the proposal as it is and report its stale hunks.
    */
   noteChanged(host: ProposalHost, path: string, text: string): void {
-    const previous = this.#seen.get(path);
-    this.#seen.set(path, text);
     this.#track(path, text);
     let changed = this.#sync(host);
+    const previous = this.#seen.get(path);
+    this.#seen.delete(path);
     for (const p of Object.values(host.chat.proposals ?? {})) {
       if (p.kind !== 'edit' || p.path !== path || !p.hunks.some((h) => h.status === 'pending')) continue;
+      this.#seen.set(path, text);
       if (fingerprint(text) === p.expect) {
         if (this.stale.delete(p.id)) changed = true;
         continue;
@@ -292,10 +294,16 @@ export class ReviewManager {
   }
 
   /** Create a proposed note (a click on Create). */
-  createNote(host: ProposalHost, proposalId: string): Promise<'created' | 'exists' | 'done'> {
+  createNote(host: ProposalHost, proposalId: string): Promise<'created' | 'exists' | 'blocked' | 'done'> {
     return this.serial(async () => {
       const p = host.chat.proposals?.[proposalId];
       if (p?.kind !== 'note' || p.status !== 'pending') return 'done';
+      const problem = newNotePathProblem(p.path, this.deps.isExcluded);
+      if (problem) {
+        this.problems.set(proposalId, problem);
+        this.changed();
+        return 'blocked';
+      }
       const result = await this.deps.applier.create(p.path, p.content);
       if (result === 'created') {
         host.updateProposal(proposalId, (q): Proposal => (q.kind === 'note' ? ({ ...q, status: 'created' } satisfies NoteProposal) : q));
@@ -463,7 +471,8 @@ export class ReviewManager {
     } catch {
       return 'missing';
     }
-    if (text !== entry.after) return 'conflict';
+    const editorText = this.deps.editorText?.(path);
+    if (text !== entry.after || (editorText != null && editorText !== entry.after)) return 'conflict';
     const result = await this.deps.applier.trash(path);
     if (result === 'missing') return 'missing';
     await this.deps.log.append(path, {

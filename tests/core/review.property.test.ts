@@ -384,7 +384,7 @@ describe('review (INVARIANTS.md W3–W5, design invariants 3, 6, 7)', () => {
         texts.forEach((t, i) => vault.notes.set(PATHS[i]!, t));
         const storage = new MemStorage();
         const log = new EditLog(storage, id);
-        const manager = new ReviewManager({ applier: vault, log, readNote: (p) => (vault.notes.has(p) ? Promise.resolve(vault.notes.get(p)!) : Promise.reject(new Error('gone'))), clock: { now: () => 0 } });
+        const manager = new ReviewManager({ isExcluded: () => false, applier: vault, log, readNote: (p) => (vault.notes.has(p) ? Promise.resolve(vault.notes.get(p)!) : Promise.reject(new Error('gone'))), clock: { now: () => 0 } });
         const world: World = { vault, storage, log, manager, host: new Host(), logged: new Map(), expected: new Map() };
         await fc.asyncModelRun(() => ({ model: world, real: world }), cmds);
       }),
@@ -402,7 +402,7 @@ describe('review (INVARIANTS.md W3–W5, design invariants 3, 6, 7)', () => {
         if (!v.ok) return;
         const host = new Host();
         host.add(v.proposal);
-        const manager = new ReviewManager({ applier: vault, log: new EditLog(new MemStorage(), id), readNote: () => Promise.resolve(''), clock: { now: () => 0 } });
+        const manager = new ReviewManager({ isExcluded: () => false, applier: vault, log: new EditLog(new MemStorage(), id), readNote: () => Promise.resolve(''), clock: { now: () => 0 } });
         const order = [...v.proposal.hunks].sort((x, y) => ((x.start * 31 + seed) % 7) - ((y.start * 31 + seed) % 7));
         for (const h of order) expect(await manager.acceptHunk(host, 'p', h.id)).toBe('applied');
         let expected = t;
@@ -419,7 +419,7 @@ describe('review (INVARIANTS.md W3–W5, design invariants 3, 6, 7)', () => {
     const vault = new FakeVault();
     vault.notes.set('a.md', 'Intro. The keepers lived their for months. Outro.');
     const log = new EditLog(new MemStorage(), id);
-    const manager = new ReviewManager({ applier: vault, log, readNote: (p) => Promise.resolve(vault.notes.get(p)!), clock: { now: () => 0 } });
+    const manager = new ReviewManager({ isExcluded: () => false, applier: vault, log, readNote: (p) => Promise.resolve(vault.notes.get(p)!), clock: { now: () => 0 } });
     const host = new Host();
     const v = proposeEdit({ path: 'a.md', edits: [{ find: 'lived their for', replace: 'lived there for' }] }, { text: vault.notes.get('a.md')!, id: 'p', hunkId: id, createdAt: 0, model: MODEL });
     if (!v.ok) throw new Error(v.error);
@@ -441,7 +441,7 @@ describe('review (INVARIANTS.md W3–W5, design invariants 3, 6, 7)', () => {
     const vault = new FakeVault();
     vault.notes.set('a.md', 'the the the ');
     const log = new EditLog(new MemStorage(), id);
-    const manager = new ReviewManager({ applier: vault, log, readNote: (p) => Promise.resolve(vault.notes.get(p)!), clock: { now: () => 0 } });
+    const manager = new ReviewManager({ isExcluded: () => false, applier: vault, log, readNote: (p) => Promise.resolve(vault.notes.get(p)!), clock: { now: () => 0 } });
     const host = new Host();
     const v = proposeEdit({ path: 'a.md', edits: [{ find: 'the the the ', replace: '' }] }, { text: 'the the the ', id: 'p', hunkId: id, createdAt: 0, model: MODEL });
     if (!v.ok) throw new Error(v.error);
@@ -457,7 +457,7 @@ describe('review (INVARIANTS.md W3–W5, design invariants 3, 6, 7)', () => {
     const vault = new FakeVault();
     vault.notes.set('a.md', 'The the lighthouse keepers lived their for months.');
     const log = new EditLog(new MemStorage(), id);
-    const manager = new ReviewManager({ applier: vault, log, readNote: (p) => Promise.resolve(vault.notes.get(p)!), clock: { now: () => 0 } });
+    const manager = new ReviewManager({ isExcluded: () => false, applier: vault, log, readNote: (p) => Promise.resolve(vault.notes.get(p)!), clock: { now: () => 0 } });
     const host = new Host();
     const v = proposeEdit({ path: 'a.md', edits: [{ find: 'lived their for', replace: 'lived there for' }] }, { text: vault.notes.get('a.md')!, id: 'p', hunkId: id, createdAt: 0, model: MODEL });
     if (!v.ok) throw new Error(v.error);
@@ -495,10 +495,19 @@ describe('propose_note (INVARIANTS.md W6)', () => {
     );
   });
 
+  it('W6: a saved proposal cannot create a note in a newly excluded folder', async () => {
+    const vault = new FakeVault();
+    const host = new Host();
+    const manager = new ReviewManager({ isExcluded: () => true, applier: vault, log: new EditLog(new MemStorage(), id), readNote: () => Promise.resolve(''), clock: { now: () => 0 } });
+    host.add({ kind: 'note', id: 'old', path: 'Private/new.md', content: 'draft', status: 'pending', createdAt: 0, model: MODEL });
+    expect(await manager.createNote(host, 'old')).toBe('blocked');
+    expect(vault.notes.has('Private/new.md')).toBe(false);
+  });
+
   it('W6: a created note is trashed by a revert only if unchanged since', async () => {
     const vault = new FakeVault();
     const log = new EditLog(new MemStorage(), id);
-    const manager = new ReviewManager({ applier: vault, log, readNote: (p) => Promise.resolve(vault.notes.get(p)!), clock: { now: () => 0 } });
+    const manager = new ReviewManager({ isExcluded: () => false, applier: vault, log, readNote: (p) => Promise.resolve(vault.notes.get(p)!), clock: { now: () => 0 } });
     const host = new Host();
     const tool = proposeNoteTool({ readNote: () => Promise.resolve(''), isExcluded: () => false, exists: (p) => vault.notes.has(p), newId: id, now: () => 0 });
     const ctx = { signal: new AbortController().signal, knownUrls: new KnownUrls(), approve: () => Promise.resolve(false), editable: new Set<string>(), model: MODEL };

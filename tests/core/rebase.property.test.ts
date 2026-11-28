@@ -336,7 +336,7 @@ describe('automatic rebase (INVARIANTS.md B3)', () => {
         fc.pre(text !== before);
         const host = new Host();
         host.chat = { ...host.chat, proposals: { p } };
-        const manager = new ReviewManager({ applier: noApplier, log: new EditLog(noStorage, id), readNote: () => Promise.resolve(text), clock: { now: () => 0 } });
+        const manager = new ReviewManager({ isExcluded: () => false, applier: noApplier, log: new EditLog(noStorage, id), readNote: () => Promise.resolve(text), clock: { now: () => 0 } });
         manager.noteChanged(host, 'a.md', before); // the review sees the note as it left it
         manager.noteChanged(host, 'a.md', text); // then the user types
         let pre = 0;
@@ -373,7 +373,7 @@ describe('automatic rebase (INVARIANTS.md B3)', () => {
       fc.property(world, ({ p, text }) => {
         const host = new Host();
         host.chat = { ...host.chat, proposals: { p } };
-        const manager = new ReviewManager({ applier: noApplier, log: new EditLog(noStorage, id), readNote: () => Promise.resolve(text), clock: { now: () => 0 } });
+        const manager = new ReviewManager({ isExcluded: () => false, applier: noApplier, log: new EditLog(noStorage, id), readNote: () => Promise.resolve(text), clock: { now: () => 0 } });
         manager.noteChanged(host, 'a.md', text);
         const { stale } = staleness(text, p);
         const r = rebase(text, p);

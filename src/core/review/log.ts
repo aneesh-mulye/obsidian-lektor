@@ -93,7 +93,12 @@ export class EditLog {
   }
 
   private async saveIndex(): Promise<void> {
-    await this.storage.write('meta', INDEX_KEY, JSON.stringify({ version: 1, notes: this.#index ?? {} }));
+    try {
+      await this.storage.write('meta', INDEX_KEY, JSON.stringify({ version: 1, notes: this.#index ?? {} }));
+    } catch (err) {
+      this.#index = null;
+      throw err;
+    }
   }
 
   private async idOf(path: string): Promise<string | undefined> {
