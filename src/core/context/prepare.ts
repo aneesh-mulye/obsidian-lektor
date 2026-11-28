@@ -29,6 +29,26 @@ export interface ContextManifest {
   excluded: number;
 }
 
+export type SharedPassage = { readonly from: number; readonly text: string };
+export type SelectionScope = ReadonlyMap<string, readonly SharedPassage[]>;
+
+/** Passages actually sent for a selection-only path. A missing snapshot grants no range. */
+export function selectionScope(state: ContextState, manifest: ContextManifest): SelectionScope {
+  const whole = new Set(manifest.notes.map((n) => n.path));
+  const passages = new Map<string, SharedPassage[]>();
+  for (const { path } of manifest.selections) {
+    if (!whole.has(path)) passages.set(path, []);
+  }
+  for (const chip of state.chips) {
+    if (chip.kind !== 'selection' || chip.text === undefined || chip.from < 0 || chip.to - chip.from !== chip.text.length) continue;
+    const ranges = passages.get(chip.path);
+    if (ranges && manifest.selections.some((s) => s.path === chip.path && s.hash === chip.hash)) {
+      ranges.push({ from: chip.from, text: chip.text });
+    }
+  }
+  return passages;
+}
+
 export interface PreparedContext {
   /** The context message, or null if there is no context. */
   message: string | null;

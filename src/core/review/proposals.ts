@@ -3,6 +3,7 @@
 
 /** Validating proposals and finding a hunk in a note's current text (INVARIANTS.md W2, W3). */
 
+import type { SharedPassage } from '../context/prepare';
 import { z } from 'zod';
 import type { ModelRef } from '../providers/types';
 import { fingerprint } from './fingerprint';
@@ -42,6 +43,18 @@ export function occurrences(haystack: string, needle: string, limit = 2): number
   return out;
 }
 
+/** Resolve matches inside the sent passages to absolute offsets for local review. */
+export function sharedOccurrences(text: string, needle: string, passages?: readonly SharedPassage[]): number[] {
+  if (!passages) return occurrences(text, needle);
+  const found = new Set<number>();
+  for (const passage of passages) {
+    if (!text.startsWith(passage.text, passage.from)) continue;
+    for (const at of occurrences(passage.text, needle)) found.add(passage.from + at);
+    if (found.size >= 2) break;
+  }
+  return [...found];
+}
+
 const preview = (s: string) => JSON.stringify(s.length > 60 ? `${s.slice(0, 57)}…` : s);
 
 export type Validated<T> = { ok: true; proposal: T } | { ok: false; error: string };
@@ -52,13 +65,14 @@ export type Validated<T> = { ok: true; proposal: T } | { ok: false; error: strin
  */
 export function proposeEdit(
   args: ProposeEditArgs,
-  input: { text: string; id: string; hunkId: () => string; createdAt: number; model: ModelRef },
+  input: { text: string; passages?: readonly SharedPassage[]; id: string; hunkId: () => string; createdAt: number; model: ModelRef },
 ): Validated<EditProposal> {
   const spans: Array<{ start: number; end: number; edit: number }> = [];
   for (const [i, e] of args.edits.entries()) {
-    const at = occurrences(input.text, e.find);
-    if (at.length === 0) return { ok: false, error: `Edit ${i + 1}: the text ${preview(e.find)} is not in the note. Copy it exactly from the note, including spaces and punctuation.` };
-    if (at.length > 1) return { ok: false, error: `Edit ${i + 1}: the text ${preview(e.find)} occurs more than once in the note. Include more surrounding text so it occurs exactly once.` };
+    const at = sharedOccurrences(input.text, e.find, input.passages);
+    const source = input.passages ? 'the shared selection' : 'the note';
+    if (at.length === 0) return { ok: false, error: `Edit ${i + 1}: the text ${preview(e.find)} is not in ${source}. Copy it exactly from the shared text, including spaces and punctuation.` };
+    if (at.length > 1) return { ok: false, error: `Edit ${i + 1}: the text ${preview(e.find)} occurs more than once in ${source}. Include more surrounding text so it occurs exactly once.` };
     spans.push({ start: at[0]!, end: at[0]! + e.find.length, edit: i });
   }
   spans.sort((a, b) => a.start - b.start);
@@ -74,7 +88,7 @@ export function proposeEdit(
   const anchors = edits.map((_, i) => spans.find((sp) => sp.edit === i)!.start);
   return {
     ok: true,
-    proposal: { kind: 'edit', id: input.id, path: args.path, edits, anchors, expect: fingerprint(input.text), hunks, createdAt: input.createdAt, model: input.model },
+    proposal: { kind: 'edit', id: input.id, path: args.path, ...(input.passages ? { selectionOnly: true } : {}), edits, anchors, expect: fingerprint(input.text), hunks, createdAt: input.createdAt, model: input.model },
   };
 }
 
@@ -105,6 +119,7 @@ export function locateHunk(text: string, p: EditProposal, hunkId: string): Splic
       anchor + p.hunks.filter((k) => k.status === 'accepted' && !settled.has(k.id) && p.anchors[k.edit]! < anchor).reduce((s, k) => s + delta(k), 0);
     if (text.slice(regionAt, regionAt + region.length) !== region) return null;
   } else {
+    if (p.selectionOnly) return null;
     const at = occurrences(text, region);
     if (at.length !== 1) return null;
     regionAt = at[0]!;

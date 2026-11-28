@@ -6,6 +6,9 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { type FindingSet, type ReportFindingsArgs, fencedFindings, findingMarks, makeFindings, reportFindingsTool, suggestFixMessage } from '../../src/core/findings/findings';
+import { fencedEdits } from '../../src/core/review/tools';
+import { locateHunk } from '../../src/core/review/proposals';
+import { rebase } from '../../src/core/review/rebase';
 import { fingerprint } from '../../src/core/review/fingerprint';
 import { ToolError } from '../../src/core/tools/types';
 import { KnownUrls, normaliseUrl } from '../../src/core/tools/urls';
@@ -63,6 +66,35 @@ function known(): KnownUrls {
 }
 
 describe('findings (INVARIANTS.md F1)', () => {
+  it('selection-only edits and findings ignore hidden matches and cannot relocate to them', async () => {
+    await fc.assert(fc.asyncProperty(fc.string(), fc.boolean(), async (prefix, duplicate) => {
+      const passage = 'shared words';
+      const path = 'a.md';
+      const at = prefix.length + 1;
+      const note = prefix + '|' + passage + '|' + (duplicate ? passage : '') + '|private';
+      const selections = new Map([[path, [{ from: at, text: passage }, { from: at + 7, text: 'words' }]]]);
+      const d = deps(new Map([[path, note]]));
+      const editable = new Set([path]);
+      const edit = fencedEdits({ ...d, isExcluded: () => false, exists: () => true }, editable, MODEL, selections);
+      const findings = fencedFindings(d, editable, known(), MODEL, selections);
+      for (const quote of ['words', 'private', 'words|']) {
+        const e = await edit.extract('```lektor-edit\n' + JSON.stringify({ path, edits: [{ find: quote, replace: 'new' }] }) + '\n```');
+        const f = await findings.extract('```lektor-findings\n' + JSON.stringify({ path, findings: [{ quote, kind: 'word', explanation: '' }] }) + '\n```');
+        expect(e.proposals.length).toBe(quote === 'words' ? 1 : 0);
+        expect(f.findings?.length).toBe(e.proposals.length);
+        const p = e.proposals[0];
+        if (p?.kind !== 'edit') continue;
+        expect(p.anchors).toEqual([at + 7]);
+        const h = p.hunks[0]!;
+        expect(locateHunk(note, p, h.id)?.from).toBe(at + 7);
+        expect(f.findings![0]!.findings[0]!.at).toBe(at + 7);
+        expect(locateHunk('words', p, h.id)).toBeNull();
+        expect(rebase('words', p).kept).toEqual([]);
+        expect(findingMarks('words', f.findings!)).toEqual([]);
+      }
+    }));
+  });
+
   it('F1: a set exists only for a note in context; every kept quote occurs once, at its position; the rest are named', async () => {
     await fc.assert(
       fc.asyncProperty(world, async (w) => {

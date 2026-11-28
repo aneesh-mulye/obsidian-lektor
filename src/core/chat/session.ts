@@ -8,7 +8,7 @@
  */
 
 import type { ModelAccepts } from '../context/attachments';
-import { type ContextManifest, type PreparedContext, recordSent, sha256 } from '../context/prepare';
+import { type ContextManifest, type PreparedContext, recordSent, selectionScope, sha256 } from '../context/prepare';
 import type { ContextState } from '../context/state';
 import { MESSAGE_OVERHEAD, estimateTokens, fits, formatTokens } from '../context/tokens';
 import type { ChatMessage, ChatProvider, ChatRequest, ModelRef, ToolCall, ToolHost } from '../providers/types';
@@ -202,10 +202,11 @@ export class ChatSession {
       const replays = new Map<number, unknown>();
       // One tool run (one budget) per user message (INVARIANTS.md T2).
       const editable = prepared ? [...new Set([...prepared.manifest.notes.map((n) => n.path), ...prepared.manifest.selections.map((x) => x.path)])] : [];
+      const selections = prepared ? selectionScope(selected, prepared.manifest) : undefined;
       const lastUser = history.at(-1);
       const preset = lastUser?.role === 'user' ? lastUser.preset : undefined;
       const tools =
-        this.deps.tools?.forReply({ chat: this.#chat, capabilities: caps, contextUrls: prepared?.urls ?? [], editable, ...(preset ? { preset } : {}) }) ?? null;
+        this.deps.tools?.forReply({ chat: this.#chat, capabilities: caps, contextUrls: prepared?.urls ?? [], editable, ...(selections ? { selections } : {}), ...(preset ? { preset } : {}) }) ?? null;
       // A preset's prompt is sent for this reply only, in one system message (INVARIANTS.md PR2).
       if (preset) {
         const wanted = preset.output === 'findings' ? 'report_findings' : 'propose_edit';
@@ -229,7 +230,7 @@ export class ChatSession {
           ? {
               model: chatModel.model,
               web: { search: this.#chat.toolsDisabled !== true, pages: this.#chat.toolsDisabled !== true },
-              tools: this.deps.tools?.forReply({ chat: this.#chat, capabilities: caps, contextUrls: prepared?.urls ?? [], editable })?.definitions ?? [],
+              tools: this.deps.tools?.forReply({ chat: this.#chat, capabilities: caps, contextUrls: prepared?.urls ?? [], editable, ...(selections ? { selections } : {}) })?.definitions ?? [],
             }
           : undefined;
 

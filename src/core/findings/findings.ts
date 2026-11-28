@@ -16,7 +16,8 @@ import { z } from 'zod';
 import type { ToolRun } from '../chat/types';
 import type { ModelRef } from '../providers/types';
 import { fingerprint } from '../review/fingerprint';
-import { occurrences } from '../review/proposals';
+import type { SelectionScope } from '../context/prepare';
+import { occurrences, sharedOccurrences } from '../review/proposals';
 import { type Tool, ToolError } from '../tools/types';
 import { type KnownUrls, normaliseUrl } from '../tools/urls';
 
@@ -48,6 +49,8 @@ export interface FindingSet {
   readonly path: string;
   /** Fingerprint of the note's text when reported: while it still matches, positions are exact. */
   readonly expect: string;
+  /** Its position came from a shared selection. Never search the rest of the note to relocate it. */
+  readonly selectionOnly?: boolean;
   readonly findings: readonly Finding[];
   readonly createdAt: number;
   readonly model: ModelRef;
@@ -87,6 +90,7 @@ export async function makeFindings(
   known: KnownUrls,
   model: ModelRef | null,
   deps: FindingsDeps,
+  selections?: SelectionScope,
 ): Promise<{ set: FindingSet | null; problems: string[] }> {
   const notes = [...editable];
   const path = args.path ?? (notes.length === 1 ? notes[0]! : undefined);
@@ -102,10 +106,11 @@ export async function makeFindings(
   }
   const findings: Finding[] = [];
   const problems: string[] = [];
+  const passages = selections?.get(path);
   args.findings.forEach((f, i) => {
-    const at = occurrences(text, f.quote, 2);
+    const at = sharedOccurrences(text, f.quote, passages);
     if (at.length !== 1) {
-      problems.push(`${i + 1}. ${preview(f.quote)} ${at.length === 0 ? 'is not in the note (quote it exactly)' : 'appears more than once (quote more of it)'}`);
+      problems.push(`${i + 1}. ${preview(f.quote)} ${at.length === 0 ? `is not in ${passages ? 'the shared selection' : 'the note'} (quote it exactly)` : 'appears more than once (quote more of it)'}`);
       return;
     }
     findings.push({
@@ -120,7 +125,7 @@ export async function makeFindings(
     });
   });
   if (findings.length === 0) return { set: null, problems };
-  return { set: { id: deps.newId(), path, expect: fingerprint(text), findings, createdAt: deps.now(), model: model ?? NO_MODEL }, problems };
+  return { set: { id: deps.newId(), path, ...(passages ? { selectionOnly: true } : {}), expect: fingerprint(text), findings, createdAt: deps.now(), model: model ?? NO_MODEL }, problems };
 }
 
 export function reportFindingsTool(deps: FindingsDeps): Tool<ReportFindingsArgs> {
@@ -133,7 +138,7 @@ export function reportFindingsTool(deps: FindingsDeps): Tool<ReportFindingsArgs>
     approval: 'never', // nothing is written; findings are only shown
     touchesVault: true, // reads the note through ContextBroker, to check the quotes
     async run(args, ctx) {
-      const { set, problems } = await makeFindings(args, ctx.editable, ctx.knownUrls, ctx.model, deps);
+      const { set, problems } = await makeFindings(args, ctx.editable, ctx.knownUrls, ctx.model, deps, ctx.selections);
       const notKept = problems.length > 0 ? ` Not recorded (send these again with an exact, longer quote): ${problems.join('; ')}.` : '';
       if (!set) throw new ToolError(`No findings were recorded.${notKept}`);
       const n = set.findings.length;
@@ -148,7 +153,7 @@ export function reportFindingsTool(deps: FindingsDeps): Tool<ReportFindingsArgs>
 
 
 /** For models without tool calling: findings in fenced `lektor-findings` blocks. */
-export function fencedFindings(deps: FindingsDeps, editable: ReadonlySet<string>, known: KnownUrls, model: ModelRef | null): NonNullable<ToolRun['fenced']> {
+export function fencedFindings(deps: FindingsDeps, editable: ReadonlySet<string>, known: KnownUrls, model: ModelRef | null, selections?: SelectionScope): NonNullable<ToolRun['fenced']> {
   const list = [...editable].map((p) => `- ${p}`).join('\n');
   return {
     instructions:
@@ -174,7 +179,7 @@ export function fencedFindings(deps: FindingsDeps, editable: ReadonlySet<string>
           continue;
         }
         try {
-          const r = await makeFindings(args.data, editable, known, model, deps);
+          const r = await makeFindings(args.data, editable, known, model, deps, selections);
           if (r.set) findings.push(r.set);
           for (const p of r.problems) problems.push(`Block ${i + 1}, finding ${p}`);
         } catch (err) {
@@ -201,6 +206,7 @@ export interface FindingMark {
 export function placeFinding(text: string, set: FindingSet, f: Finding, unchanged = fingerprint(text) === set.expect): { from: number; to: number } | null {
   if (f.status !== 'open') return null;
   if (unchanged && text.startsWith(f.quote, f.at)) return { from: f.at, to: f.at + f.quote.length };
+  if (set.selectionOnly) return null;
   const at = occurrences(text, f.quote, 2);
   return at.length === 1 ? { from: at[0]!, to: at[0]! + f.quote.length } : null;
 }

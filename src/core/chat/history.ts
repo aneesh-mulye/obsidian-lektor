@@ -94,6 +94,7 @@ const FindingSetRecord = z.strictObject({
   id: z.string(),
   path: z.string(),
   expect: z.string(),
+  selectionOnly: z.boolean().optional(),
   findings: z.array(
     z.strictObject({
       id: z.string(),
@@ -118,6 +119,7 @@ const Proposal = z.discriminatedUnion('kind', [
     edits: z.array(z.strictObject({ find: z.string(), replace: z.string(), reason: z.string().optional() })),
     anchors: z.array(z.number()),
     expect: z.string(),
+    selectionOnly: z.boolean().optional(),
     settled: z.array(z.string()).optional(),
     hunks: z.array(
       z.strictObject({
@@ -307,6 +309,28 @@ export class ChatHistory {
     const parsed = FileSchema.safeParse(value);
     if (!parsed.success || parsed.data.chat.id !== id) return null;
     const file = parsed.data;
+    // Older selection-only results used whole-note matching. Their manifests have hashes
+    // but no ranges with which to verify an old anchor. Preserve the cards as stale.
+    if (file.version === 2) {
+      const { proposals, findings, messages } = file.chat;
+      for (const reply of messages) {
+        if (reply.role !== 'assistant' || !reply.context?.selections.length) continue;
+        const restricted = new Set(reply.context.selections.map((s) => s.path));
+        for (const { path } of reply.context.notes) restricted.delete(path);
+        const markStale = (record?: { path: string; selectionOnly?: boolean | undefined; expect: string }) => {
+          if (record && restricted.has(record.path) && record.selectionOnly === undefined) {
+            record.selectionOnly = true;
+            record.expect = ''; // No note has this fingerprint.
+          }
+        };
+        const calls = reply.steps?.flatMap((s) => s.calls) ?? [];
+        for (const id of [...(reply.fencedProposals ?? []), ...calls.flatMap((c) => c.result?.proposalId ?? [])]) {
+          const p = proposals?.[id];
+          if (p?.kind === 'edit') markStale(p);
+        }
+        for (const id of [...(reply.fencedFindings ?? []), ...calls.flatMap((c) => c.result?.findingsId ?? [])]) markStale(findings?.[id]);
+      }
+    }
     const chat = (file.version === 1 ? { ...file.chat, context: EMPTY_CONTEXT } : { ...file.chat, context: { ...file.chat.context, chips: file.chat.context.chips as Chip[] } }) as Chat;
     return {
       ...chat,

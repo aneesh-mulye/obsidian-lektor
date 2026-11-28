@@ -5,7 +5,7 @@
 
 import type { z } from 'zod';
 import type { ModelAccepts } from '../context/attachments';
-import type { ContextManifest } from '../context/prepare';
+import type { ContextManifest, SelectionScope } from '../context/prepare';
 import type { ContextState } from '../context/state';
 import type { ChatImage, ModelRef } from '../providers/types';
 import type { AttachmentMode } from '../settings';
@@ -59,6 +59,7 @@ export interface ToolContext {
   context?: ContextScope;
   /** Notes the model may propose edits to: those in this reply's context (DESIGN.md § Edits). */
   editable: ReadonlySet<string>;
+  selections?: SelectionScope;
   /** The model this reply comes from. */
   model: ModelRef | null;
 }

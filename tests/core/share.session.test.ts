@@ -8,10 +8,11 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { ChatSession } from '../../src/core/chat/session';
 import type { Chat } from '../../src/core/chat/types';
-import { prepareContext } from '../../src/core/context/prepare';
+import { prepareContext, sha256 } from '../../src/core/context/prepare';
 import { EMPTY_CONTEXT, addNote, addShared } from '../../src/core/context/state';
 import type { ChatEvent, ChatMessage, ChatProvider, ChatRequest } from '../../src/core/providers/types';
 import { requestContextTool } from '../../src/core/tools/context';
+import { proposeEditTool } from '../../src/core/review/tools';
 import { ToolRegistry } from '../../src/core/tools/registry';
 import { toolRuns } from '../../src/core/tools/run';
 import { type World, latin1, openWorld, pngBytes } from './attachments.fixtures';
@@ -87,6 +88,8 @@ function setup(vision: boolean, storeFull: boolean, script: Scripted['script'], 
   if (linkedAttachment) w.spec.notes[0]!.links.push('notes.txt');
   const { index } = openWorld(w);
   const registry = new ToolRegistry();
+  let n = 0;
+  registry.register(proposeEditTool({ readNote: (path) => index.read(path), isExcluded: () => false, exists: () => true, now: () => 0, newId: () => `p${++n}` }));
   registry.register(requestContextTool({ index, maxDepth: () => 3 }));
   // A probe that reports which notes the model may propose edits to, and which URLs fetch_page knows.
   registry.register({
@@ -99,12 +102,11 @@ function setup(vision: boolean, storeFull: boolean, script: Scripted['script'], 
   });
   const tools = toolRuns(registry, {
     webNames: () => [],
-    reviewNames: () => ['probe'],
+    reviewNames: () => ['probe', 'propose_edit'],
     displayMode: () => 'inline',
     limits: () => ({ searches: 5, fetches: 5 }),
     attachmentMode: () => 'ask',
   });
-  let n = 0;
   const provider = new Scripted(vision, script);
   const saved: Chat[] = [];
   const chat: Chat = {
@@ -138,6 +140,27 @@ const ask = (args: unknown): ChatEvent[] => [
 ];
 
 describe('shared items through the session (INVARIANTS.md A4)', () => {
+  it.each([true, false])('only a whole-note grant expands selection edits (grant=%s)', async (grant) => {
+    const path = 'a.md';
+    const edit = (id: string, find: string): ChatEvent[] => [
+      { type: 'tool_call', call: { id, name: 'propose_edit', arguments: { path, edits: [{ find, replace: 'replacement' }] } } },
+      { type: 'done', reason: 'stop' },
+    ];
+    const { session } = setup(false, false, [() => edit('hidden', 'ASENT'), () => edit('visible', 'links'), () => ask({ notes: [path] }), () => edit('after', 'ASENT')]);
+    session.setContext({ followActive: false, chips: [{ kind: 'selection', path, id: 's', from: 6, to: 11, text: 'links', hash: await sha256('links') }] });
+    session.send('Review');
+    await until(() => waiting(session), 'the whole-note sharing card');
+    const card = session.chat.messages.at(-1)!;
+    if (card.role !== 'assistant' || !card.approval) throw new Error('expected a sharing card');
+    expect(card.steps?.[0]?.calls[0]?.result?.ok).toBe(false);
+    expect(card.steps?.[1]?.calls[0]?.result?.ok).toBe(true);
+    session.answerApproval(card.approval.id, grant, grant ? [path] : []);
+    await until(() => idle(session), 'the reply');
+    const reply = session.chat.messages.at(-1)!;
+    if (reply.role !== 'assistant') throw new Error('expected the reply');
+    expect(reply.steps?.at(-1)?.calls[0]?.result?.ok).toBe(grant);
+  });
+
   it('rechecks automatic attachment sharing after a mixed request waits for approval', async () => {
     const { session, provider } = setup(false, false, [() => ask({ notes: ['b.md'], attachments: ['notes.txt'] })], true);
     session.setContext({ ...session.chat.context, attachmentMode: 'allowed' });

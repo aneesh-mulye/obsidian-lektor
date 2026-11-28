@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Aneesh Mulye
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { ContextManifest } from '../context/prepare';
+import type { ContextManifest, SelectionScope } from '../context/prepare';
 import type { FindingSet } from '../findings/findings';
 import type { Preset } from '../presets/preset';
 import type { ContextState } from '../context/state';
@@ -126,6 +126,7 @@ export interface ToolsDeps {
     contextUrls: readonly string[];
     /** Notes in this reply's context, which the model may propose edits to. */
     editable: readonly string[];
+    selections?: SelectionScope;
     /** The preset this reply runs, if any: its output decides the review tools, and its tools and caps apply. */
     preset?: Preset;
   }): ToolRun | null;

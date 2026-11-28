@@ -77,6 +77,7 @@ function anchor(text: string, p: EditProposal, h: HunkRecord, change: Change | n
   const before = p.edits[h.edit]!.find.slice(h.start, h.end);
   const hs = h.start + shift;
   const he = hs + before.length;
+  if (p.selectionOnly) return { reason: 'the note changed after this selection was reviewed' };
   if (change) {
     const old = locateHunk(change.previous, p, h.id);
     if (old) {

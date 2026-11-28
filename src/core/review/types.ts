@@ -37,6 +37,8 @@ export interface EditProposal {
   readonly anchors: readonly number[];
   /** Fingerprint of the text the note should have now, if nothing but this review changed it. */
   readonly expect: string;
+  /** Its position came from a shared selection. Never search the rest of the note to relocate it. */
+  readonly selectionOnly?: boolean;
   /** Accepted hunks already reflected in `anchors` (set by a rebase); they no longer shift positions. */
   readonly settled?: readonly string[];
   readonly hunks: readonly HunkRecord[];

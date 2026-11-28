@@ -4,6 +4,7 @@
 /** Builds each reply's tool run: which tools (a preset's output and tools included), one budget per message, and the URLs fetch_page may use freely. */
 
 import { type ToolRun, type ToolsDeps, displayModeOf } from '../chat/types';
+import type { SelectionScope } from '../context/prepare';
 import type { AttachmentMode, DisplayMode } from '../settings';
 import type { ModelRef } from '../providers/types';
 import { ToolBudget } from './budget';
@@ -25,9 +26,9 @@ export interface ToolRunOptions {
    */
   attachmentMode?: () => AttachmentMode;
   /** For models without tool calling: the fenced-block fallback for proposing edits. */
-  fenced?: (editable: ReadonlySet<string>, model: ModelRef | null) => NonNullable<ToolRun['fenced']>;
+  fenced?: (editable: ReadonlySet<string>, model: ModelRef | null, selections: SelectionScope) => NonNullable<ToolRun['fenced']>;
   /** For models without tool calling, findings presets: findings in fenced `lektor-findings` blocks. */
-  fencedFindings?: (editable: ReadonlySet<string>, known: KnownUrls, model: ModelRef | null) => NonNullable<ToolRun['fenced']>;
+  fencedFindings?: (editable: ReadonlySet<string>, known: KnownUrls, model: ModelRef | null, selections: SelectionScope) => NonNullable<ToolRun['fenced']>;
 }
 
 export const PROSE =
@@ -41,8 +42,9 @@ const PROSE_ONLY: ToolRun = {
 
 export function toolRuns(registry: ToolRegistry, options: ToolRunOptions): ToolsDeps {
   return {
-    forReply({ chat, capabilities, contextUrls, editable, preset }): ToolRun | null {
+    forReply({ chat, capabilities, contextUrls, editable, selections, preset }): ToolRun | null {
       const editableSet = new Set(editable);
+      const passages = new Map(selections);
       const model = preset?.model ?? chat.model;
       const output = preset?.output;
       // Prose mode: nothing is proposed, the model is asked to describe changes (INVARIANTS.md B5).
@@ -63,11 +65,11 @@ export function toolRuns(registry: ToolRegistry, options: ToolRunOptions): Tools
         // No tool calling: findings and edits can still come in fenced blocks.
         if (output === 'findings') {
           if (!options.fencedFindings || editableSet.size === 0) return null;
-          return { definitions: [], execute: none, fenced: options.fencedFindings(editableSet, known, model) };
+          return { definitions: [], execute: none, fenced: options.fencedFindings(editableSet, known, model, passages) };
         }
         if (proseNote) return PROSE_ONLY;
         if (!options.fenced || editableSet.size === 0 || !reviewNames.includes('propose_edit')) return null;
-        return { definitions: [], execute: none, fenced: options.fenced(editableSet, model) };
+        return { definitions: [], execute: none, fenced: options.fenced(editableSet, model, passages) };
       }
       // A preset uses only the web tools it lists, and only those available anyway.
       // A backend that searches or fetches itself gets no Lektor web_search or fetch_page (DESIGN.md § Decided, before milestone 10).
@@ -96,6 +98,7 @@ export function toolRuns(registry: ToolRegistry, options: ToolRunOptions): Tools
             knownUrls: known,
             approve,
             editable: editableSet,
+            selections: passages,
             model,
             ...(extra?.choose ? { choose: extra.choose } : {}),
             ...(getContext ? { context: {
@@ -107,7 +110,10 @@ export function toolRuns(registry: ToolRegistry, options: ToolRunOptions): Tools
           });
           for (const u of result.urls ?? []) known.add(u);
           // Shared notes are now in context: the model may propose edits to them, and fetch the URLs they contain.
-          for (const p of result.shared?.notes ?? []) editableSet.add(p);
+          for (const p of result.shared?.notes ?? []) {
+            editableSet.add(p);
+            passages.delete(p);
+          }
           if (result.shared) for (const u of extractUrls(result.transient?.content ?? '')) known.add(u);
           return result;
         },

@@ -326,6 +326,20 @@ const commands = fc.commands(
 );
 
 describe('ChatHistory (INVARIANTS.md H1–H3)', () => {
+  it('restores older selection-only findings as stale and preserves verified positions across reloads', async () => {
+    const history = new ChatHistory(new MemStorage());
+    const model = { provider: 'fake', model: 'test' };
+    const record = { id: 'old', path: 'a.md', expect: 'fingerprint', findings: [], createdAt: 0, model };
+    const chat: Chat = {
+      id: 'c', title: '', createdAt: 0, updatedAt: 0, model, context: EMPTY_CONTEXT,
+      findings: { old: record, verified: { ...record, id: 'verified', selectionOnly: true } },
+      messages: [{ id: 'r', role: 'assistant', createdAt: 0, model, content: '', reasoning: '', status: 'complete',
+        context: { notes: [], selections: [{ path: 'a.md', hash: 'h' }], excluded: 0, backlinkLists: 0 }, fencedFindings: ['old', 'verified'] }],
+    };
+    await history.save(chat);
+    expect((await history.load('c'))?.findings).toEqual({ old: { ...record, selectionOnly: true, expect: '' }, verified: chat.findings!.verified });
+  });
+
   it('H1–H3: round-trips, survives corrupt files, clears completely', async () => {
     await fc.assert(
       fc.asyncProperty(commands, async (cmds) => {

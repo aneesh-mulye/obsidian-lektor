@@ -404,7 +404,8 @@ Shared generator, the **edit world**: a few notes with random Unicode text (repe
 `tests/core/review.property.test.ts`
 
 - **Generator:** `propose_edit` arguments with `find` strings that occur zero times, once or several times; overlapping and adjacent edits; empty `find`; no-op edits; paths outside the context, excluded, missing or malformed; and garbage arguments.
-- **Property:** a proposal is created only if the path is editable (in context) and every edit's `find` occurs exactly once in the note's current text, with no two edits overlapping and at least one real change. Otherwise the model gets a tool error and no proposal exists. Valid proposals' hunks reproduce the model's edits exactly.
+- **Property:** a proposal is created only if the path is editable (in context) and every edit's `find` occurs exactly once in the shared text at its current position, with no two edits overlapping and at least one real change. Otherwise the model gets a tool error and no proposal exists. Valid proposals' hunks reproduce the model's edits exactly.
+- **Selection property (W2, F1):** vary the text around a captured selection, including hidden duplicates. Only matches wholly inside a sent passage count. Shared, overlapping passages count a position once. A stale selection cannot move a proposal or finding to a different occurrence. Sharing the whole note during the reply lifts the restriction for subsequent calls.
 - **Counterexample means:** a proposal points at the wrong place, or at a note the model was never given.
 
 ### W3. No write without accept (design invariant 3; stateful) — active
@@ -673,7 +674,7 @@ Shared generator, the **preset world**: preset files made of random bytes, near-
 - **Generator:** the edit world's notes, and `report_findings` arguments with quotes that occur once, several times or not at all, as well as paths outside the context or excluded, sources with known and unknown URLs, and garbage arguments. It also covers fenced `lektor-findings` blocks.
 - **Properties:**
   - A findings set exists only for a note in this reply's context.
-  - Each stored finding's quote occurs exactly once in the note's text at report time, at its stored position. The rest are refused, and the tool result names them so the model can send longer quotes. If none fit, the model gets a tool error and nothing is stored.
+  - Each stored finding's quote occurs exactly once in the shared text at report time, at its stored position. The rest are refused, and the tool result names them so the model can send longer quotes. If none fit, the model gets a tool error and nothing is stored.
   - A source is shown as a link only if its URL is known to the chat (search results, fetched pages, the user's messages, attached notes). Otherwise it is shown as plain text and can't be clicked.
   - Reporting findings never writes to the vault.
 - **Counterexample means:** a highlight points at the wrong passage, or a model-made URL becomes a link the user might click.

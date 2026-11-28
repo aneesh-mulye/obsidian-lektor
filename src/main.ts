@@ -218,8 +218,8 @@ export default class LektorPlugin extends Plugin {
       displayMode: () => settings().review.defaultDisplayMode,
       limits: () => ({ searches: settings().tools.searchesPerMessage, fetches: settings().tools.fetchesPerMessage }),
       attachmentMode: () => settings().context.attachmentMode,
-      fenced: (editable, model) => fencedEdits(reviewDeps, editable, model),
-      fencedFindings: (editable, known, model) => fencedFindings(findingsDeps, editable, known, model),
+      fenced: (editable, model, selections) => fencedEdits(reviewDeps, editable, model, selections),
+      fencedFindings: (editable, known, model, selections) => fencedFindings(findingsDeps, editable, known, model, selections),
     });
 
     // Presets live in the plugin folder, through PluginStorage (DESIGN.md § Decided, before milestone 8).
