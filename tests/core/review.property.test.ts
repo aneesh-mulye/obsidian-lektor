@@ -504,6 +504,20 @@ describe('propose_note (INVARIANTS.md W6)', () => {
     expect(vault.notes.has('Private/new.md')).toBe(false);
   });
 
+  it('W6: a revert preserves unsaved changes in an open editor', async () => {
+    const vault = new FakeVault();
+    const log = new EditLog(new MemStorage(), id);
+    const path = 'draft.md';
+    vault.notes.set(path, 'saved draft');
+    const entry = await log.append(path, { kind: 'create', before: '', after: 'saved draft', contextBefore: '', contextAfter: '', at: 0 });
+    const manager = new ReviewManager({
+      isExcluded: () => false, applier: vault, log, readNote: () => Promise.resolve('saved draft'),
+      editorText: () => 'unsaved draft', clock: { now: () => 0 },
+    });
+    expect(await manager.revert(path, entry.id)).toBe('conflict');
+    expect(vault.notes.has(path)).toBe(true);
+  });
+
   it('W6: a created note is trashed by a revert only if unchanged since', async () => {
     const vault = new FakeVault();
     const log = new EditLog(new MemStorage(), id);

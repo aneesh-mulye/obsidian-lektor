@@ -24,7 +24,7 @@ describe('endpoint errors and bounded response bodies', () => {
 
   it('finishes at the byte limit without waiting for another chunk', async () => {
     async function* body() {
-      yield new Uint8Array([65, 66]);
+      yield Promise.resolve(new Uint8Array([65, 66]));
       throw new Error('Read past the limit');
     }
     expect(await readText(body(), 1)).toBe('A');

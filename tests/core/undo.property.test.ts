@@ -372,6 +372,7 @@ describe('undo and redo follow the note (INVARIANTS.md B6)', () => {
     host(w).add(proposal.proposal);
     await report(w, 'a.md');
     w.vault.change('a.md', '§1 ' + original);
+    w.unreported.set('a.md', 1);
     const hunk = proposal.proposal.hunks[0]!;
     await accept(w, proposal.proposal, hunk.id, true);
     w.vault.undo('a.md');
