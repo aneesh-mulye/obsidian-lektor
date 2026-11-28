@@ -28,8 +28,12 @@ export { selfTestCurrent, type SelfTestRecord, type Verdict } from '../claude/se
 export const CODE_MODE_TOOLS = ['exec', 'wait', 'request_user_input'] as const;
 /** Codex's MCP-resource tools (they reach only configured MCP servers: Lektor's, which has no resources). */
 export const RESOURCE_TOOLS = ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'] as const;
-/** For a model without code mode: Codex's tool search (for deferred MCP tools) and user input. */
-export const DIRECT_TOOLS = ['request_user_input', 'tool_search'] as const;
+const lektorTools = CODEX_MCP_TOOLS.map((tool) => `mcp__${MCP_SERVER_NAME}__${tool}`);
+const directTools = ['request_user_input', ...RESOURCE_TOOLS, ...lektorTools];
+const listProbes = [
+  { name: 'list_mcp_resources', key: 'resources' },
+  { name: 'list_mcp_resource_templates', key: 'resourceTemplates' },
+] as const;
 
 /** The inventory runs with every Lektor tool Codex could ever get. */
 export const INVENTORY_TOOLS: ToolDefinition[] = CODEX_MCP_TOOLS.map((name) => ({ name, description: `Lektor's ${name} tool (inventory check).`, parameters: { type: 'object', properties: {} } }));
@@ -57,32 +61,44 @@ function sse(id: string, item: object): string {
 }
 
 /** The tools a request offers the model directly: top-level `tools`, and namespaces in `additional_tools` items. */
-export function offeredTools(body: unknown): string[] {
+function wireTools(body: unknown): Array<{ name: string; namespace?: string }> {
   if (!isObject(body)) return [];
-  const names: string[] = [];
-  const add = (t: unknown) => {
-    if (!isObject(t)) {
-      names.push('?');
-      return;
+  const offered: Array<{ name: string; namespace?: string }> = [];
+  const add = (tool: unknown, namespace?: string) => {
+    if (isObject(tool)) {
+      const name = str(tool['name']);
+      const type = tool['type'];
+      if (type === 'namespace' && !namespace && (name === 'functions' || name === `mcp__${MCP_SERVER_NAME}`) && Array.isArray(tool['tools']) && tool['tools'].length) {
+        for (const child of tool['tools']) add(child, name);
+        return;
+      }
+      if (name && (type === 'function' || (type === 'custom' && name === 'exec')) && !tool['defer_loading']) {
+        offered.push({ name: namespace && namespace !== 'functions' ? `${namespace}__${name}` : name, ...(namespace ? { namespace } : {}) });
+        return;
+      }
+      if (type === 'tool_search') {
+        offered.push({ name: 'tool_search' });
+        return;
+      }
     }
-    if (t['type'] === 'namespace' && Array.isArray(t['tools'])) {
-      t['tools'].forEach(add);
-      return;
-    }
-    names.push(str(t['name']) || str(t['type']) || '?');
+    offered.push({ name: '?' });
   };
-  const addList = (tools: unknown) => {
-    if (Array.isArray(tools)) tools.forEach(add);
-    else names.push('?');
+  const addList = (list: unknown) => {
+    if (Array.isArray(list)) list.forEach((tool) => add(tool));
+    else offered.push({ name: '?' });
   };
   if ('tools' in body) addList(body['tools']);
   for (const item of Array.isArray(body['input']) ? body['input'] : []) {
     if (isObject(item) && item['type'] === 'additional_tools') addList(item['tools']);
   }
-  return names;
+  return offered;
 }
 
-/** The scripted model: the first request gets the inventory script (in code mode), every later one a short message. */
+export function offeredTools(body: unknown): string[] {
+  return wireTools(body).map((tool) => tool.name);
+}
+
+/** Script only the inventory calls for the observed tool mode, then end the turn. */
 export class InventoryModel {
   readonly bodies: unknown[] = [];
   respond = (body: string): string => {
@@ -95,6 +111,11 @@ export class InventoryModel {
     this.bodies.push(parsed);
     const n = this.bodies.length;
     if (n === 1 && offeredTools(parsed).includes('exec')) return sse(`resp_${n}`, { type: 'custom_tool_call', id: `ct_${n}`, call_id: `call_${n}`, name: 'exec', input: INVENTORY_JS });
+    const probe = listProbes[n - 1];
+    if (probe && sameSet(offeredTools(this.bodies[0]), directTools)) {
+      const tool = wireTools(parsed).find((t) => t.name === probe.name);
+      if (tool) return sse(`resp_${n}`, { type: 'function_call', id: `fc_${n}`, call_id: `call_${n}`, ...tool, arguments: '{}' });
+    }
     return sse(`resp_${n}`, { type: 'message', id: `msg_${n}`, role: 'assistant', content: [{ type: 'output_text', text: 'Inventory done.' }] });
   };
 }
@@ -109,7 +130,7 @@ function inputTexts(body: unknown, role: string): string[] {
 function inventoryOutput(body: unknown): Record<string, unknown> | null {
   if (!isObject(body) || !Array.isArray(body['input'])) return null;
   for (const item of body['input']) {
-    if (!isObject(item) || item['type'] !== 'custom_tool_call_output') continue;
+    if (!isObject(item) || item['type'] !== 'custom_tool_call_output' || item['call_id'] !== 'call_1') continue;
     const out = item['output'];
     const texts = typeof out === 'string' ? [out] : Array.isArray(out) ? out.map((o) => (isObject(o) ? str(o['text']) : '')) : [];
     for (const t of texts) {
@@ -135,8 +156,21 @@ const emptyList = (v: unknown, key: string): boolean => {
       return false;
     }
   }
-  return isObject(x) && Array.isArray(x[key]) && x[key].length === 0;
+  return isObject(x) && Object.keys(x).length === 1 && Array.isArray(x[key]) && x[key].length === 0;
 };
+
+/** Require one output for the list call we made, with a complete, readable result. */
+function directListEmpty(body: unknown, callId: string, key: string): boolean {
+  if (!isObject(body) || !Array.isArray(body['input'])) return false;
+  const outputs = body['input'].filter((item): item is Record<string, unknown> =>
+    isObject(item) && item['type'] === 'function_call_output' && item['call_id'] === callId);
+  if (outputs.length !== 1) return false;
+  const output: unknown = outputs[0]!['output'];
+  if (typeof output === 'string') return emptyList(output, key);
+  if (!Array.isArray(output) || output.length !== 1) return false;
+  const part: unknown = output[0];
+  return isObject(part) && part['type'] === 'input_text' && typeof part['text'] === 'string' && emptyList(part['text'], key);
+}
 
 const sameSet = (a: readonly string[], b: readonly string[]) => JSON.stringify([...new Set(a)].sort()) === JSON.stringify([...new Set(b)].sort()) && a.length === new Set(a).size;
 
@@ -160,24 +194,27 @@ export function judgeInventory(obs: InventoryObservation): Verdict {
   if (ins !== '' && ins !== obs.instructions) return { ok: false, reason: 'Codex gave the model instructions other than Lektor’s' };
   const dev = inputTexts(first, 'developer');
   if (ins === '' && dev[0] !== obs.instructions) return { ok: false, reason: 'Codex didn’t give the model Lektor’s instructions first' };
-  const lektor = CODEX_MCP_TOOLS.map((t) => `mcp__${MCP_SERVER_NAME}__${t}`);
   const top = offeredTools(first);
   if (top.length === 0) return { ok: false, reason: 'Codex reported no tools in its inventory' };
   if (top.includes('exec')) {
     if (!sameSet(top, CODE_MODE_TOOLS)) return { ok: false, reason: `Codex offered the model other tools (${top.join(', ')})` };
+    if (obs.bodies.length !== 2 || !sameSet(offeredTools(obs.bodies[1]), CODE_MODE_TOOLS)) return { ok: false, reason: 'Codex did not keep the expected tools throughout the code-mode check' };
     const r = inventoryOutput(obs.bodies[1]);
     if (!r) return { ok: false, reason: 'Codex’s code mode did not report its tools' };
     const nested = Array.isArray(r['tools']) ? r['tools'].map(str) : [];
-    if (!sameSet(nested, [...RESOURCE_TOOLS, ...lektor])) return { ok: false, reason: `Codex’s code mode has other tools (${nested.join(', ')})` };
+    if (!sameSet(nested, [...RESOURCE_TOOLS, ...lektorTools])) return { ok: false, reason: `Codex’s code mode has other tools (${nested.join(', ')})` };
     if (!emptyList(r['resources'], 'resources') || !emptyList(r['templates'], 'resourceTemplates')) return { ok: false, reason: 'Codex can read MCP resources from somewhere other than Lektor' };
     const globals = Array.isArray(r['globals']) ? r['globals'] : [];
     if (globals.length !== 6 || globals.some((g) => g !== 'undefined')) return { ok: false, reason: 'Codex’s code mode can reach the system' };
     return { ok: true };
   }
-  // A model without code mode gets its tools directly; Lektor's arrive through tool search.
-  const allowed = [...RESOURCE_TOOLS, ...DIRECT_TOOLS, ...lektor];
-  const extra = top.filter((t) => !allowed.includes(t));
-  if (extra.length > 0 || top.length !== new Set(top).size) return { ok: false, reason: `Codex offered the model other tools (${extra.join(', ') || 'twice'})` };
+  if (!sameSet(top, directTools)) return { ok: false, reason: `Codex did not expose the exact direct tool inventory (${top.join(', ')})` };
+  if (obs.bodies.length !== 3 || obs.bodies.slice(1).some((body) => !sameSet(offeredTools(body), directTools))) {
+    return { ok: false, reason: 'Codex did not keep the expected tools throughout the direct resource checks' };
+  }
+  if (!listProbes.every((probe, i) => directListEmpty(obs.bodies[i + 1], `call_${i + 1}`, probe.key))) {
+    return { ok: false, reason: 'Codex did not return two complete, empty MCP resource lists' };
+  }
   return { ok: true };
 }
 

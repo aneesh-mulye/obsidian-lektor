@@ -1051,7 +1051,7 @@ Codex 0.162.1 was checked on 2026-11-27 (DESIGN.md § Decided, before milestone 
 
 - **Generator:** catalogs of random model entries (random extra fields, nested values), and model names that are in the catalog or not.
 - **Properties:**
-  - The written catalog holds exactly one entry: Codex's own entry for that model, unchanged, except that `apply_patch_tool_type` is `null` and `experimental_supported_tools` is `[]`.
+  - The written catalog holds exactly one entry: Codex's own entry for that model, unchanged, except that `apply_patch_tool_type` is `null`, `experimental_supported_tools` is `[]`, and direct-tool models set `supports_search_tool` to `false` so every MCP tool is visible to the inventory.
   - A model that isn't in the catalog is refused.
   - The model list Lektor shows is the catalog's visible models, in its order.
 - **Counterexample means:** `apply_patch` or the clock tools come back, or Codex runs a model with metadata Lektor changed by mistake.
@@ -1096,13 +1096,15 @@ Codex 0.162.1 was checked on 2026-11-27 (DESIGN.md § Decided, before milestone 
 - **Properties:**
   - **The inventory** passes only if all of these hold:
     - the tools are exactly the allowed ones (Lektor's tools offered, Codex's MCP-resource tools, `exec`, `wait`, `request_user_input`);
-    - both resource lists are empty;
+    - a direct-tool model explicitly offers every Lektor tool, the three MCP resource tools, and user input. A deferred catalog whose complete contents cannot be inspected fails the check;
+    - both resource lists are empty and complete. In direct mode the scripted model calls each list function and checks the result with its own call ID. Missing, paginated, or malformed results and a changed tool list fail the check;
     - the first developer message is exactly Lektor's instructions;
     - no canary appears in any request;
     - every request carried the run's token.
   - **The real check** passes only if it finished, reported no item outside messages, reasoning, web searches and Lektor MCP calls, and no canary appears in its output.
   - **Caching:** check the installed version again before sending a reply, including after upgrades at the same path. A pass is cached for 24 hours, the real check per version and the inventory per version and model. A failure is never cached as a pass.
 - **Counterexample means:** Codex could run with a file tool, or after reading a file, and Lektor wouldn't notice.
+- **Installed CLI verification (0.172.0):** both `gpt-6.2-sol` (code mode) and `gpt-5.5` (direct tools) passed the scripted loopback inventory with the bundled model catalog. With deferred search enabled, the direct model exposed only the resource tools, user input and tool search, and the check refused it.
 
 ### C6. A Codex reply goes through Lektor's review and approvals (session) — active
 

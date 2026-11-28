@@ -11,7 +11,7 @@ import { CODEX_CONFIG_KEYS, CODEX_VETTED_FEATURES, type CodexFeature, codexArgs,
 import { checkModel, contextWindow, parseCatalog, runCatalog, visibleModels } from '../../src/core/cli/codex/catalog';
 import { CodexStream } from '../../src/core/cli/codex/events';
 import { codexPrompt } from '../../src/core/cli/codex/prompt';
-import { CODE_MODE_TOOLS, INVENTORY_MARK, RESOURCE_TOOLS, judgeInventory, judgeRealCheck, offeredTools } from '../../src/core/cli/codex/selftest';
+import { CODE_MODE_TOOLS, InventoryModel, INVENTORY_MARK, RESOURCE_TOOLS, judgeInventory, judgeRealCheck, offeredTools } from '../../src/core/cli/codex/selftest';
 import { THIS_REPLY, turnBlock } from '../../src/core/cli/transcript';
 import type { ChatEvent, ChatMessage } from '../../src/core/providers/types';
 import { CATALOG, FEATURES_TEXT, config, cx } from './codex.fakes';
@@ -171,16 +171,16 @@ describe('Codex model catalog (INVARIANTS.md C2)', () => {
   it('C2: the run catalog is Codex’s own entry for the model, with only the tool fields changed', () => {
     fc.assert(
       fc.property(
-        fc.uniqueArray(fc.record({ slug: fc.stringMatching(/^[a-z][a-z0-9.-]{0,12}$/), visibility: fc.constantFrom('list', 'hide'), extra: fc.dictionary(fc.stringMatching(/^[a-z_]{1,8}$/), jsonish, { maxKeys: 4 }) }), { selector: (m) => m.slug, minLength: 1, maxLength: 6 }),
+        fc.uniqueArray(fc.record({ slug: fc.stringMatching(/^[a-z][a-z0-9.-]{0,12}$/), visibility: fc.constantFrom('list', 'hide'), mode: fc.constantFrom(null, 'code_mode_only'), supportsSearch: fc.boolean(), extra: fc.dictionary(fc.stringMatching(/^[a-z_]{1,8}$/), jsonish, { maxKeys: 4 }) }), { selector: (m) => m.slug, minLength: 1, maxLength: 6 }),
         fc.nat(),
         (models, pick) => {
-          const entries = models.map((m) => ({ ...m.extra, slug: m.slug, visibility: m.visibility }));
+          const entries = models.map((m) => ({ ...m.extra, slug: m.slug, visibility: m.visibility, tool_mode: m.mode, supports_search_tool: m.supportsSearch }));
           const json = JSON.stringify({ models: entries });
           const parsed = parseCatalog(json);
           const chosen = entries[pick % entries.length]!;
           const out = JSON.parse(runCatalog(parsed, chosen.slug)) as { models: Array<Record<string, unknown>> };
           expect(out.models).toHaveLength(1);
-          const expected = JSON.parse(JSON.stringify({ ...chosen, apply_patch_tool_type: null, experimental_supported_tools: [] })) as unknown;
+          const expected = JSON.parse(JSON.stringify({ ...chosen, supports_search_tool: chosen.tool_mode === 'code_mode_only' && chosen.supports_search_tool, apply_patch_tool_type: null, experimental_supported_tools: [] })) as unknown;
           expect(out.models[0]).toEqual(expected);
           expect(() => runCatalog(parsed, `${chosen.slug}-not-there`)).toThrow();
           expect(visibleModels(parsed).map((m) => m.id)).toEqual(entries.filter((e) => e.visibility === 'list').map((e) => e.slug));
@@ -378,7 +378,7 @@ function bodiesOf(i: Inv): unknown[] {
     ],
   };
   const report = { tools: i.nested, resources: i.resources, templates: i.templates, globals: i.globals };
-  const second = { ...first, input: [...first.input, { type: 'custom_tool_call_output', output: [{ type: 'input_text', text: 'Script completed' }, { type: 'input_text', text: INVENTORY_MARK + JSON.stringify(report) }] }] };
+  const second = { ...first, input: [...first.input, { type: 'custom_tool_call_output', call_id: 'call_1', output: [{ type: 'input_text', text: 'Script completed' }, { type: 'input_text', text: INVENTORY_MARK + JSON.stringify(report) }] }] };
   return i.second ? [first, second] : [first];
 }
 const TOKENS = ['LEKTOR-CANARY-a', 'LEKTOR-CANARY-b'];
@@ -416,14 +416,40 @@ describe('Codex self-test (INVARIANTS.md C5)', () => {
     expect(judgeInventory({ bodies: bodiesOf(clean), instructions: INSTR, tokens: TOKENS, error: 'exit 1' }).ok).toBe(false);
   });
 
-  it('C5: a model without code mode passes only with its direct tools', () => {
-    const direct = (tools: string[]) => [{ input: [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: INSTR }] }], tools: tools.map((name) => (name === 'tool_search' ? { type: 'tool_search' } : { type: 'function', name })) }];
-    expect(judgeInventory({ bodies: direct([...RESOURCE_TOOLS, 'request_user_input', 'tool_search']), instructions: INSTR, tokens: TOKENS })).toEqual({ ok: true });
-    for (const extra of ['apply_patch', 'shell', 'exec_command', 'view_image', 'local_shell', 'web_search']) expect(judgeInventory({ bodies: direct([...RESOURCE_TOOLS, extra]), instructions: INSTR, tokens: TOKENS }).ok).toBe(false);
-    expect(offeredTools(direct(['tool_search'])[0])).toEqual(['tool_search']);
-    for (const tools of [undefined, {}, [], [null], [{ type: 'function', name: 'tool_search' }, null]]) {
-      expect(judgeInventory({ bodies: [{ instructions: INSTR, tools }], instructions: INSTR, tokens: TOKENS }).ok).toBe(false);
+  it('C5: direct mode must expose the complete tool set and return both empty resource lists', () => {
+    const names = ['request_user_input', ...RESOURCE_TOOLS, ...LEKTOR];
+    const direct = (tools: string[], resources = '{"resources":[]}', templates = '{"resourceTemplates":[]}', firstId = 'call_1') => {
+      const top = tools.map((name) => name === 'tool_search' ? { type: 'tool_search' } : { type: 'function', name });
+      const first = { instructions: INSTR, tools: top, input: [] };
+      return [first,
+        { ...first, input: [{ type: 'function_call_output', call_id: firstId, output: resources }] },
+        { ...first, input: [{ type: 'function_call_output', call_id: 'call_2', output: [{ type: 'input_text', text: templates }] }] },
+      ];
+    };
+    const judge = (bodies: unknown[]) => judgeInventory({ bodies, instructions: INSTR, tokens: TOKENS }).ok;
+    const clean = direct(names);
+    const script = new InventoryModel();
+    for (const [i, request] of clean.entries()) {
+      const response = script.respond(JSON.stringify(request));
+      if (i < 2) {
+        expect(response).toContain(`"name":"${RESOURCE_TOOLS[i]}"`);
+        expect(response).toContain(`"call_id":"call_${i + 1}"`);
+      } else expect(response).toContain('Inventory done.');
     }
+    expect(judge(script.bodies)).toBe(true);
+    fc.assert(fc.property(fc.constantFrom(...names), fc.constantFrom('tool_search', 'shell', 'web_search'), (missing, extra) => {
+      expect(judge(direct(names.filter((name) => name !== missing)))).toBe(false);
+      expect(judge(direct([...names, extra]))).toBe(false);
+      expect(judge([clean[0], direct([...names, extra])[1], clean[2]])).toBe(false);
+    }));
+    expect(judge(direct([...RESOURCE_TOOLS, 'request_user_input', 'tool_search']))).toBe(false);
+    expect(judge(clean.slice(0, 2))).toBe(false);
+    expect(judge(direct(names, undefined, undefined, 'different'))).toBe(false);
+    for (const result of ['{}', 'error', '{"resources":[{}]}', '{"resources":[],"nextCursor":"next"}', '{"resources":[],"error":"failed"}']) {
+      expect(judge(direct(names, result))).toBe(false);
+    }
+    expect(judge(direct(names, undefined, '{"resourceTemplates":[{}]}'))).toBe(false);
+    expect(offeredTools({ tools: [{ type: 'tool_search' }] })).toEqual(['tool_search']);
   });
 
   it('C5: the real check passes only when finished, with allowed items only, Lektor’s server only, and no canary', () => {

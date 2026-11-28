@@ -51,7 +51,9 @@ export function visibleModels(entries: readonly CodexModelEntry[]): ModelInfo[] 
 export function runCatalog(entries: readonly CodexModelEntry[], slug: string): string {
   const entry = entries.find((m) => m.slug === slug);
   if (!entry) throw new CliError(`Codex doesn’t list the model "${slug.slice(0, 60)}".`);
-  return JSON.stringify({ models: [{ ...entry, apply_patch_tool_type: null, experimental_supported_tools: [] }] });
+  // Direct mode must enumerate every tool for the inventory. The same catalog drives real chats.
+  const direct = entry['tool_mode'] === 'code_mode_only' ? {} : { supports_search_tool: false };
+  return JSON.stringify({ models: [{ ...entry, ...direct, apply_patch_tool_type: null, experimental_supported_tools: [] }] });
 }
 
 /** The model for the daily real check: the first visible "luna" (the smallest), or the first visible model. */
