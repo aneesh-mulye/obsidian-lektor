@@ -48,7 +48,12 @@ export async function createRun(): Promise<RunFolder> {
   const root = await mkdtemp(join(tmpdir(), RUN_PREFIX));
   created.add(root);
   const v = join(root, 'void');
-  await mkdir(v, { mode: 0o700 });
+  try {
+    await mkdir(v, { mode: 0o700 });
+  } catch (err) {
+    await removeRun({ root, void: v });
+    throw err;
+  }
   return { root, void: v };
 }
 

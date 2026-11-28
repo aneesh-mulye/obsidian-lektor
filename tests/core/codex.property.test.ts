@@ -421,6 +421,9 @@ describe('Codex self-test (INVARIANTS.md C5)', () => {
     expect(judgeInventory({ bodies: direct([...RESOURCE_TOOLS, 'request_user_input', 'tool_search']), instructions: INSTR, tokens: TOKENS })).toEqual({ ok: true });
     for (const extra of ['apply_patch', 'shell', 'exec_command', 'view_image', 'local_shell', 'web_search']) expect(judgeInventory({ bodies: direct([...RESOURCE_TOOLS, extra]), instructions: INSTR, tokens: TOKENS }).ok).toBe(false);
     expect(offeredTools(direct(['tool_search'])[0])).toEqual(['tool_search']);
+    for (const tools of [undefined, {}, [], [null], [{ type: 'function', name: 'tool_search' }, null]]) {
+      expect(judgeInventory({ bodies: [{ instructions: INSTR, tools }], instructions: INSTR, tokens: TOKENS }).ok).toBe(false);
+    }
   });
 
   it('C5: the real check passes only when finished, with allowed items only, Lektor’s server only, and no canary', () => {

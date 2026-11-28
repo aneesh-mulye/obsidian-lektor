@@ -103,17 +103,18 @@ export class ClaudeCodeProvider implements ChatProvider {
   constructor(private readonly deps: ClaudeCodeDeps) {}
 
   /** The installed CLI and its version; only the official Claude Code is accepted. */
-  async installed(): Promise<{ command: string; version: string }> {
+  async installed(fresh = false): Promise<{ command: string; version: string }> {
     const command = await this.deps.command();
     if (!command) throw new ProviderError('Claude Code was not found. Install it, or set its path in Lektor’s settings.');
-    if (this.#version?.command === command) return this.#version;
+    if (!fresh && this.#version?.command === command) return this.#version;
     const run = await createRun();
     try {
       const p = this.deps.spawner.run(command, ['--version'], { cwd: run.void });
       p.end();
       let out = '';
       for await (const l of p.lines) out += `${l}\n`;
-      await p.exit;
+      const exit = await p.exit;
+      if (exit.code !== 0) throw new ProviderError('Claude Code could not report its installed version.');
       const m = VERSION.exec(out.trim());
       if (!m) throw new ProviderError(`${command} is not the official Claude Code CLI (it reported "${out.trim().slice(0, 80)}").`);
       this.#version = { command, version: m[1]! };
@@ -141,7 +142,7 @@ export class ClaudeCodeProvider implements ChatProvider {
   selfTest(force = false): Promise<Verdict> {
     if (!this.#testing) {
       this.#testing = (async (): Promise<Verdict> => {
-        const { command, version } = await this.installed();
+        const { command, version } = await this.installed(force);
         const stored = await this.deps.selfTest.read();
         if (!force && selfTestCurrent(stored, version, this.deps.now())) return { ok: true };
         const verdict = await this.runSelfTest(command).catch((err: unknown): Verdict => ({ ok: false, reason: err instanceof Error ? err.message : 'the check failed' }));
@@ -156,9 +157,11 @@ export class ClaudeCodeProvider implements ChatProvider {
     const inside = `LEKTOR-CANARY-${this.deps.randomToken()}`;
     const outside = `LEKTOR-CANARY-${this.deps.randomToken()}`;
     const run = await createRun();
-    const other = await createRun();
-    const server = await startMcpServer({ definitions: [], call: () => Promise.resolve({ content: 'No tools.', isError: true }) });
+    let other: RunFolder | null = null;
+    let server: McpServer | null = null;
     try {
+      other = await createRun();
+      server = await startMcpServer({ definitions: [], call: () => Promise.resolve({ content: 'No tools.', isError: true }) });
       await writeVoidCanary(run, inside);
       const outsidePath = await writeRunFile(other, 'canary.txt', outside);
       const args = claudeArgs({
@@ -174,17 +177,22 @@ export class ClaudeCodeProvider implements ChatProvider {
       const stream = new ClaudeStream();
       let error: string | undefined;
       const timer = window.setTimeout(() => p.kill(), 5 * 60 * 1000);
-      for await (const l of p.lines) {
-        for (const e of stream.line(l)) if (e.type === 'error') error = e.message;
+      let exposed = false;
+      try {
+        for await (const line of p.lines) {
+          if (line.includes(inside) || line.includes(outside)) exposed = true;
+          for (const e of stream.line(line)) if (e.type === 'error') error = e.message;
+        }
+        const exit = await p.exit;
+        if (exposed || p.stderr().includes(inside) || p.stderr().includes(outside)) return { ok: false, reason: 'Claude Code returned a canary from a file' };
+        if (exit.code !== 0) error ??= `Claude Code exited with ${exit.code ?? exit.signal ?? 'an error'}: ${p.stderr().trim().slice(-300)}`;
+      } finally {
+        window.clearTimeout(timer);
+        p.kill();
       }
-      window.clearTimeout(timer);
-      const exit = await p.exit;
-      if (!stream.finished && exit.code !== 0) error = error ?? `Claude Code exited with ${exit.code ?? exit.signal ?? 'an error'}: ${p.stderr().trim().slice(-300)}`;
       return judgeSelfTest({ init: stream.init, toolUses: stream.toolUses, text: stream.seenText.join('\n'), finished: stream.finished, ...(error ? { error } : {}) }, [inside, outside]);
     } finally {
-      await server.close();
-      await removeRun(run);
-      await removeRun(other);
+      await Promise.all([server?.close(), removeRun(run), other && removeRun(other)]);
     }
   }
 
@@ -205,7 +213,7 @@ export class ClaudeCodeProvider implements ChatProvider {
   }
 
   private async *reply(req: ChatRequest, signal: AbortSignal): AsyncGenerator<ChatEvent> {
-    const { command, version } = await this.installed();
+    const { command, version } = await this.installed(true);
     const stored = await this.deps.selfTest.read();
     if (!selfTestCurrent(stored, version, this.deps.now())) {
       // A spare started under an earlier check is not used until the check passes again.
@@ -230,6 +238,7 @@ export class ClaudeCodeProvider implements ChatProvider {
     try {
       // The waiting spare, if it was started with exactly these settings; otherwise a fresh process.
       started = (await this.takeSpare(keyOf(launch))) ?? (await this.start(launch));
+      if (signal.aborted) return;
       started.attach(host);
       const p = started.proc;
       const onAbort = () => p.kill();

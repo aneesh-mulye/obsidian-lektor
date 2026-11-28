@@ -80,7 +80,8 @@ export async function answer(body: string, host: ToolHost): Promise<object | nul
       return ok({ tools: host.definitions.map((d) => ({ name: d.name, description: d.description, inputSchema: d.parameters })) });
     case 'tools/call': {
       const name = params['name'];
-      if (typeof name !== 'string' || !host.definitions.some((d) => d.name === name)) return rpcError(id, -32602, `Unknown tool: ${String(name).slice(0, 60)}`);
+      if (typeof name !== 'string') return rpcError(id, -32602, 'The tool name must be a string.');
+      if (!host.definitions.some((d) => d.name === name)) return rpcError(id, -32602, `Unknown tool: ${name.slice(0, 60)}`);
       try {
         const r = await host.call(name, params['arguments'] ?? {});
         return ok({

@@ -419,6 +419,16 @@ describe('Claude Code streams (INVARIANTS.md L5)', () => {
     expect(events.at(-1)).toEqual({ type: 'done', reason: 'stop' });
   });
 
+  it('requires a new check when the binary is upgraded at the same path', async () => {
+    const spawner = new FakeSpawner(() => ({ lines: [cc.init(['Read']), cc.result()] }));
+    const p = provider(spawner);
+    await p.installed();
+    spawner.version = '2.1.333 (Claude Code)';
+    const events = await collect(p.stream({ model: 'haiku', messages: [{ role: 'user', content: 'private draft' }] }, new AbortController().signal));
+    expect(events.at(-1)).toEqual({ type: 'done', reason: 'error' });
+    expect(spawner.runs.every((r) => !r.stdin.includes('private draft'))).toBe(true);
+  });
+
   it('L2, L5: no chat is sent before the self-test passes; a failed test is an error naming why', async () => {
     const leak: Script = { lines: [cc.init(['WebSearch', 'WebFetch', 'Read']), cc.text('canary: LEKTOR-CANARY-tok'), cc.result()] };
     const spawner = new FakeSpawner(() => leak);

@@ -61,15 +61,24 @@ export function offeredTools(body: unknown): string[] {
   if (!isObject(body)) return [];
   const names: string[] = [];
   const add = (t: unknown) => {
-    if (!isObject(t)) return;
+    if (!isObject(t)) {
+      names.push('?');
+      return;
+    }
     if (t['type'] === 'namespace' && Array.isArray(t['tools'])) {
       t['tools'].forEach(add);
       return;
     }
     names.push(str(t['name']) || str(t['type']) || '?');
   };
-  if (Array.isArray(body['tools'])) body['tools'].forEach(add);
-  for (const item of Array.isArray(body['input']) ? body['input'] : []) if (isObject(item) && item['type'] === 'additional_tools' && Array.isArray(item['tools'])) item['tools'].forEach(add);
+  const addList = (tools: unknown) => {
+    if (Array.isArray(tools)) tools.forEach(add);
+    else names.push('?');
+  };
+  if ('tools' in body) addList(body['tools']);
+  for (const item of Array.isArray(body['input']) ? body['input'] : []) {
+    if (isObject(item) && item['type'] === 'additional_tools') addList(item['tools']);
+  }
   return names;
 }
 
@@ -153,6 +162,7 @@ export function judgeInventory(obs: InventoryObservation): Verdict {
   if (ins === '' && dev[0] !== obs.instructions) return { ok: false, reason: 'Codex didn’t give the model Lektor’s instructions first' };
   const lektor = CODEX_MCP_TOOLS.map((t) => `mcp__${MCP_SERVER_NAME}__${t}`);
   const top = offeredTools(first);
+  if (top.length === 0) return { ok: false, reason: 'Codex reported no tools in its inventory' };
   if (top.includes('exec')) {
     if (!sameSet(top, CODE_MODE_TOOLS)) return { ok: false, reason: `Codex offered the model other tools (${top.join(', ')})` };
     const r = inventoryOutput(obs.bodies[1]);
